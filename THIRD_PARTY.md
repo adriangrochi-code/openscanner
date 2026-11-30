@@ -26,6 +26,13 @@ Roborazzi 1.32.2 (Apache-2.0), androidx.compose.ui:ui-test (Apache-2.0).
 The larger Depth Anything 3 models (Large, Giant, Nested) are CC BY-NC (non-commercial) and are **not** used:
 `tools/export_da3_onnx.py` refuses them.
 
+## Kart app (`kart/`)
+
+| Component | Version | Licence | Use |
+|---|---|---|---|
+| Barlow Condensed (bundled in `res/font`, The Barlow Project Authors) | - | OFL-1.1 | numbers font |
+| AndroidX CameraX (camera-core, camera2, lifecycle, video, view) | 1.4.1 | Apache-2.0 | video recording and preview |
+
 ## Pipeline (`tools/`) and server (`server/`)
 
 | Dependency | Licence | Use |

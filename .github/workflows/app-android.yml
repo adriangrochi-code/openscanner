@@ -5,6 +5,7 @@ on:
     paths:
       - "app/**"
       - "ins/**"
+      - "kart/**"
       - "tools/fake_tisma_cloud.py"
       - "build.gradle.kts"
       - "settings.gradle.kts"
@@ -27,10 +28,16 @@ jobs:
       - name: Compilar y pruebas de unidad
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :ins:test :app:assembleDebug :app:testDebugUnitTest
+          ./gradlew --no-daemon :ins:test :app:assembleDebug :app:testDebugUnitTest :kart:assembleDebug :kart:testDebugUnitTest
 
       - uses: actions/upload-artifact@v4
         with:
           name: tisma-scanner-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kart-debug-apk
+          path: kart/build/outputs/apk/debug/*.apk
           retention-days: 14
