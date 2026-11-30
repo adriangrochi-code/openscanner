@@ -18,7 +18,22 @@ android {
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
+    // Clave de firma DEBUG fija, en el repo a propósito: sólo de depuración, NO es un secreto
+    // (contraseña "android", como la de cualquier SDK). Sin ella cada máquina de CI firma con su
+    // propia clave y actualizar el APK obliga a desinstalar, lo que borra las sesiones grabadas.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))

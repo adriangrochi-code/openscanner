@@ -15,7 +15,9 @@
     <!-- Necesario en Android 12+ para leer IMU por encima de 200 Hz. -->
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
 
+    <!-- hasFragileUserData: al desinstalar, Android ofrece conservar los datos (las sesiones grabadas). -->
     <application
+        android:hasFragileUserData="true"
         android:label="@string/app_name"
         android:icon="@android:drawable/ic_menu_camera"
         android:theme="@android:style/Theme.Material.NoActionBar">
