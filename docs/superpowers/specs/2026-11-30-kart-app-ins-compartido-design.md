@@ -109,8 +109,8 @@ La app debe llegar a todas esas capacidades, más lo que la distingue:
   en la grilla) y se guarda por pista (por ubicación). Respaldo: si no se marcó, detección
   automática al cerrar la primera vuelta (la primera vuelta no cuenta).
 - **0.2 incluye:** HUD nuevo, línea de meta, cronometraje de vueltas (actual, última, mejor),
-  delta en vivo contra la mejor, medición 0-100 y cada 10 km/h, y la lista de vueltas por sesión.
-  Sectores, aviso de curva, mapa y coaching quedan para después (el aviso de curva de la maqueta
+  delta en vivo contra la mejor, sectores (3 tramos por distancia con delta por sector contra el mejor de cada uno y vuelta ideal; pedido del dueño), medición 0-100 y cada 10 km/h, y la lista de vueltas por sesión.
+  Aviso de curva, mapa y coaching quedan para después (el aviso de curva de la maqueta
   no se muestra con valores falsos).
 
 ## No objetivos (v1)
