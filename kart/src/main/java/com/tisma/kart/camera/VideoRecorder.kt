@@ -126,6 +126,14 @@ class VideoRecorder(private val context: Context, private val lifecycleOwner: Li
         }
     }
 
+    /**
+     * Rotación del video ([android.view.Surface] ROTATION_*): se toma al empezar la próxima grabación.
+     * El HUD va en horizontal aunque la cámara se enlace en la grilla (vertical).
+     */
+    fun setTargetRotation(rotation: Int) {
+        videoCapture?.targetRotation = rotation
+    }
+
     /** Detiene la grabación; el `video_stop` llega con el Finalize. */
     fun stop() {
         stopRequested = true

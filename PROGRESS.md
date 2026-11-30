@@ -16,6 +16,26 @@ Branch `scanner/next`. Newest first. Each entry says what was done, what was tes
   BUNDLED_DLLS.txt still says what would be owed if that ever changed. The scanner app stays AGPL-3.0; the LICENSE
   file waits for the owner's direct confirmation.
 
+## 2026-11-30: kart app 0.1 (`:kart`, recording)
+
+- What exists: a separate Android app (`com.tisma.kart`) that records a kart session to
+  `Android/data/com.tisma.kart/files/sessions/<yyyyMMdd-HHmmss>/`: IMU, GNSS fixes and raw GNSS, events, meta.json
+  and rear-camera video (1080p, 60 fps when the phone offers it, no audio). A foreground service keeps recording with
+  the screen locked; the live INS (vehicle mode) gives speed and g at 10 Hz.
+- Screens: grid (portrait: camera preview with REC chip, a "before you go out" checklist: phone mounted (tap to
+  confirm), GPS, camera, still on the grid), live HUD (landscape: REC dot + session time, GPS chip or "SIN GPS ·
+  ESTIMADO", big speed and g in the centre, status card, PARAR = hold 1 s, screen kept on) and Sessions (newest first,
+  date, duration, size; "Compartir" zips the folder and opens the Android share sheet). No laps, delta, sectors or
+  corner advice yet (plan 3): the HUD shows no placeholder numbers.
+- Without location permission it records sensors + video and the HUD says GPS is off; without camera permission it
+  records without video. If the video is cut (app sent to the background) it continues in `video-2.mp4`, ... on return.
+- Tested: JVM unit tests (`:kart:testDebugUnitTest`, 49 tests: session format round trip and replay, live state,
+  video helpers, HUD model, session list/zip; `:ins:test`, 61), and `:kart:assembleDebug` / `:app:assembleDebug` build.
+- **Not tested**: nothing has run on a phone yet: permissions flow, camera bind and video orientation in landscape,
+  the hidden-preview trick that keeps the camera bound across screens, GNSS/IMU rates, battery and heat over a
+  session, share sheet. The Robolectric/Roborazzi screenshots of the screens were skipped: Maven Central answers 429
+  for the Robolectric runtime jar here; to be added when it downloads (or in CI).
+
 ## 2026-11-30: INS vehicle mode
 
 - INS vehicle mode (:ins, `VehicleOptions`): no compass, learned phone mount, non-holonomic constraint and heading
