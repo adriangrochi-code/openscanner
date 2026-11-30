@@ -37,8 +37,13 @@ data class SectorState(val index: Int, val timeMs: Long?, val deltaMs: Long?, va
  *   del fix si lo trae; si no, el eje de las posiciones de los últimos 20 m (una base corta con ruido engaña).
  * - Sectores: 3 tramos por distancia, cortados en 1/3 y 2/3 de la primera vuelta válida.
  * - Delta: tiempo actual − tiempo de la mejor vuelta a la misma distancia (integrada de la velocidad).
+ * - Números: la primera vuelta es la `lapOffset + 1` (un cronómetro nuevo a mitad de sesión sigue la numeración).
  */
-class LapTimer(line: FinishLine, private val frame: LocalFrame = LocalFrame(line.lat, line.lon)) {
+class LapTimer(
+    line: FinishLine,
+    private val frame: LocalFrame = LocalFrame(line.lat, line.lon),
+    private val lapOffset: Int = 0,
+) {
     var line: FinishLine = line
         private set
 
@@ -51,6 +56,7 @@ class LapTimer(line: FinishLine, private val frame: LocalFrame = LocalFrame(line
     private class OdoPoint(val p: P2, val odoM: Double)
 
     private var prev: Fix? = null
+    /** Vuelta en curso contada desde 1 en este cronómetro (sin [lapOffset]); 0 = todavía no cruzó. */
     private var lapNumber = 0
     private var lapStartNs = 0L
     private var lastCrossNs: Long? = null
@@ -67,6 +73,9 @@ class LapTimer(line: FinishLine, private val frame: LocalFrame = LocalFrame(line
     private var firstLapM: Double? = null
     private var odoM = 0.0
     private val recent = ArrayDeque<OdoPoint>()
+
+    /** Número de la última vuelta cerrada (con [lapOffset]); [lapOffset] si todavía no cerró ninguna. */
+    val lastLapNumber: Int get() = laps.lastOrNull()?.number ?: lapOffset
 
     /** Devuelve la vuelta cerrada, si esta posición cerró una. */
     fun onPosition(tNs: Long, p: P2, speedMps: Double, headingDeg: Double?): Lap? =
@@ -124,7 +133,7 @@ class LapTimer(line: FinishLine, private val frame: LocalFrame = LocalFrame(line
             timeAt(bt, lapDistM)?.let { nsToMs((lastFix.tNs - lapStartNs) - it) }
         } else null
         return LapState(
-            lapNumber = lapNumber,
+            lapNumber = if (lapNumber > 0) lapNumber + lapOffset else 0,
             currentLapMs = if (lapNumber > 0) nsToMs(nowNs - lapStartNs).coerceAtLeast(0) else null,
             lastLapMs = laps.lastOrNull()?.timeMs,
             bestLapMs = bestLapNs?.let { it / 1_000_000 },
@@ -194,7 +203,7 @@ class LapTimer(line: FinishLine, private val frame: LocalFrame = LocalFrame(line
         var closed: Lap? = null
         if (lapNumber > 0) {
             trace.add(TracePoint(crossNs - lapStartNs, distAtCrossM))
-            val lap = Lap(lapNumber, lapStartNs, crossNs)
+            val lap = Lap(lapNumber + lapOffset, lapStartNs, crossNs)
             laps += lap
             if (cuts == null) {
                 firstLapM = distAtCrossM

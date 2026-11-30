@@ -36,11 +36,29 @@ class LapFeedTest {
     }
 
     @Test fun sourceSwitchJumpAcrossLineIsNotACrossing() {
-        // GPS hasta n = -2 m; el INS (alineado) llega 5 m más adelante, al otro lado de la línea.
+        // GPS hasta n = -2 m; el INS (alineado) llega 8 m más adelante, al otro lado de la línea: el salto
+        // (8,3 m) es mayor que lo recorrido en el paso (0,3 m) + 5 m, así que no es movimiento y no cuenta.
         val feed = LapFeed(line)
         val end = drive(feed, -100.0, 50.0, { n -> if (n < -2.0) PositionSource.GPS else PositionSource.INS },
-            jumpAt = -2.0, jumpM = 5.0)
+            jumpAt = -2.0, jumpM = 8.0)
         assertEquals(0, feed.timer.state(end).lapNumber)
+    }
+
+    @Test fun realCrossingOnSourceSwitchCounts() {
+        // El cambio GPS -> INS cae justo en el paso que cruza la línea, con 1 m de diferencia entre fuentes:
+        // el salto (1,3 m) cabe en lo recorrido + 5 m, así que el cruce es real y cuenta.
+        val feed = LapFeed(line)
+        val end = drive(feed, -100.0, 50.0, { n -> if (n < -0.5) PositionSource.GPS else PositionSource.INS },
+            jumpAt = -0.5, jumpM = 1.0)
+        assertEquals(1, feed.timer.state(end).lapNumber)
+    }
+
+    @Test fun realCrossingOnSourceSwitchBackToGpsCounts() {
+        // Igual en el sentido INS -> GPS: de n = -0,7 m (INS) a +0,1 m (GPS, 0,5 m por delante).
+        val feed = LapFeed(line)
+        val end = drive(feed, -100.0, 50.0, { n -> if (n < -0.5) PositionSource.INS else PositionSource.GPS },
+            jumpAt = -0.5, jumpM = 0.5)
+        assertEquals(1, feed.timer.state(end).lapNumber)
     }
 
     @Test fun afterSwitchRealCrossingCounts() {
@@ -103,5 +121,49 @@ class LapFeedTest {
         // Después se sigue alimentando la línea nueva (la que lleva la vuelta) sin buscar otra.
         s.onPosition(6, PositionSource.GPS, lat, lon, 6.0, 0.0)
         assertEquals(listOf("finish_line_auto", "finish_line_set"), events)
+    }
+
+    /** Recorre el óvalo de [Oval] por [s] (lat/lon) desde [fromS] hasta [toS] a 15 m/s y 50 Hz. */
+    private fun driveSession(s: LapSession, fromS: Double, toS: Double, t0: Long): Pair<Long, List<Lap>> {
+        val out = ArrayList<Lap>()
+        var t = t0
+        var x = fromS
+        while (x <= toS) {
+            val (p, h) = Oval.at(x)
+            val (lat, lon) = frame.toLatLon(p)
+            s.onPosition(t, PositionSource.GPS, lat, lon, v, h)?.let { out += it }
+            t += stepNs
+            x += v * stepNs / 1e9
+        }
+        return t to out
+    }
+
+    @Test fun markedLineMidSessionKeepsLapNumbersIncreasing() {
+        val s = LapSession(nearest = { _, _ -> line }, onEvent = { _, _, _ -> })
+        val (t1, before) = driveSession(s, -50.0, 650.0, 0L)
+        assertEquals(listOf(1, 2), before.map { it.number })
+        // Se marca la línea (la misma) a mitad de sesión: cronómetro nuevo, pero laps.csv no repite números.
+        s.setLine(t1, line)
+        val (t2, after) = driveSession(s, 650.0, 1550.0, t1)
+        assertEquals(listOf(3, 4), after.map { it.number })
+        assertEquals(5, s.state(t2)!!.lapNumber)
+        assertNotNull(s.sectorTimesMs(4))
+        // Antes de cruzar la línea nueva, la vuelta en curso es "ninguna" (no la 2 de antes).
+        val s2 = LapSession(nearest = { _, _ -> line }, onEvent = { _, _, _ -> })
+        val (t3, _) = driveSession(s2, -50.0, 350.0, 0L)
+        s2.setLine(t3, line)
+        assertEquals(0, s2.state(t3)!!.lapNumber)
+        val (_, again) = driveSession(s2, 350.0, 950.0, t3)
+        assertEquals(listOf(2), again.map { it.number })
+    }
+
+    @Test fun lapTimerNumbersFromOffset() {
+        val t = LapTimer(line, frame, lapOffset = 5)
+        val laps = Oval.drive(t, fromS = -50.0, toS = 610.0, hz = 50) { _, _ -> 15.0 }
+        assertEquals(listOf(6, 7), laps.map { it.number })
+        assertEquals(8, t.state(Oval.lastT).lapNumber)
+        assertEquals(7, t.lastLapNumber)
+        assertNotNull(t.sectorTimesMs(7))
+        assertEquals(3, t.state(Oval.lastT).lastLapSectors.size)
     }
 }
