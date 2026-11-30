@@ -55,7 +55,11 @@ en rueda o eje, iPhone, nube.
 - Solo Android (GNSS crudo). minSdk 30 como el escáner (lo heredan los dispositivos de prueba).
 - Kart: vibración fuerte, más derrape que un auto, motor y chasis metálico cerca del teléfono.
 - Kotlin 2.1.21, AGP 8.10.1, JDK 17, Compose: lo mismo que `:app`.
-- Licencia del repo: AGPL-3.0 (ver Preguntas abiertas).
+- Licencia: AGPL-3.0, como todo el repo. La app de kart es abierta (decisión del dueño); lo que se
+  cobra es el servicio (render en la nube, suscripción), no la app. Ojo: si un servidor de pago usa
+  código AGPL (p. ej. el INS para reprocesar sesiones) y los usuarios lo usan por la red, su código
+  también debe ofrecerse; un servidor que sólo recibe archivos y renderiza video con código propio
+  no queda alcanzado.
 
 ## Enfoques considerados
 
@@ -137,8 +141,5 @@ Todo nuevo comportamiento es opcional y por defecto apagado, para que el escáne
 
 ## Preguntas abiertas
 
-- **Licencia:** el repo es AGPL-3.0. Si la app de kart será de pago y cerrada, ¿el INS es todo
-  código propio del dueño (para poder licenciarlo distinto), y `:kart` se publica bajo otra
-  licencia dentro de este repo?
 - Las del doc de producto: detección del techo, sensor de velocidad futuro, referencia por pista o
   por piloto, modelo de suscripción.
