@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import com.tisma.kart.MainActivity
+import com.tisma.kart.session.SessionFormat
 import com.tisma.kart.session.SessionMeta
 import com.tisma.kart.session.SessionWriter
 import com.tisma.scanner.ins.StrapdownIns
@@ -43,7 +44,7 @@ class RecordingService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var sessionDir: File? = null
     private var startedNs = 0L
-    private var lastGps: GpsStatus = GpsStatus.Off
+    private var lastGps: GpsStatus = GpsStatus.Searching
 
     private val tick = object : Runnable {
         override fun run() {
@@ -88,7 +89,8 @@ class RecordingService : Service() {
             appVersion = appVersion(), device = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})",
             sensors = s.present, missing = s.missing, startedNs = startedNs, wallClockIso = Instant.now().toString(),
         ))
-        lastGps = GpsStatus.Off
+        // Searching: ni el primer fix ni un GPS apagado al empezar generan gps_back/gps_lost.
+        lastGps = GpsStatus.Searching
         main.post(tick)
     }
 
@@ -161,7 +163,7 @@ class RecordingService : Service() {
     private fun newSessionDir(): File {
         val root = getExternalFilesDir(null) ?: filesDir
         val name = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
-        return File(File(root, "sessions"), name)
+        return SessionFormat.uniqueDir(File(root, "sessions"), name)
     }
 
     private fun appVersion(): String = runCatching {

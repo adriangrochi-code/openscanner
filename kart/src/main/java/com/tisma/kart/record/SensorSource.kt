@@ -54,7 +54,9 @@ class SensorSource(context: Context, private val writer: SessionWriter, private 
 
     fun stop() {
         sm.unregisterListener(this)
-        thread?.quitSafely(); thread = null
+        // Se espera a que el hilo termine lo encolado: el servicio cierra el escritor justo después.
+        thread?.let { it.quitSafely(); it.join(JOIN_MS) }
+        thread = null
     }
 
     override fun onSensorChanged(e: SensorEvent) {
@@ -97,5 +99,6 @@ class SensorSource(context: Context, private val writer: SessionWriter, private 
         private val ESSENTIAL = setOf(Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_GYROSCOPE, Sensor.TYPE_MAGNETIC_FIELD)
         private const val SLOW_DELAY_US = 20_000   // 50 Hz
         private const val SMOOTH_S = 0.2
+        private const val JOIN_MS = 500L
     }
 }

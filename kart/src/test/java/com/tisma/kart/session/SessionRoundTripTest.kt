@@ -41,6 +41,37 @@ class SessionRoundTripTest {
         assertEquals(meta, r.meta())
     }
 
+    @Test fun writesAfterCloseAreIgnoredAndKeepPreviousRows() {
+        val dir = tmp.newFolder("closed")
+        val w = SessionWriter(dir)
+        w.imu(1, "accel", 1.0, 2.0, 3.0)
+        w.fix(fix(1))
+        w.event(1, "start")
+        w.close()
+        // Muestras tardías (hilo de sensores o GNSS aún vivo): no deben reabrir ni truncar.
+        w.imu(2, "accel", 4.0, 5.0, 6.0)
+        w.fix(fix(2))
+        w.raw(RawRow(2, 1, 1, null, null, null, null, null, null, null, null, null, null, null, null, null))
+        w.event(2, "late")
+        w.meta(SessionMeta("0.1.0", "d", emptyList(), emptyList(), 0L, "x"))
+        w.close()
+        val r = SessionReader(dir)
+        assertEquals(listOf(ImuRow(1, "accel", 1.0, 2.0, 3.0)), r.imu().toList())
+        assertEquals(listOf(fix(1)), r.fixes().toList())
+        assertEquals(listOf(EventRow(1, "start", "")), r.events().toList())
+        assertFalse(File(dir, SessionFormat.RAW_FILE).exists())
+        assertFalse(File(dir, SessionFormat.META_FILE).exists())
+    }
+
+    @Test fun uniqueSessionDirAddsSuffix() {
+        val root = tmp.newFolder("sessions")
+        assertEquals(File(root, "20261130-100000"), SessionFormat.uniqueDir(root, "20261130-100000"))
+        File(root, "20261130-100000").mkdirs()
+        assertEquals(File(root, "20261130-100000-2"), SessionFormat.uniqueDir(root, "20261130-100000"))
+        File(root, "20261130-100000-2").mkdirs()
+        assertEquals(File(root, "20261130-100000-3"), SessionFormat.uniqueDir(root, "20261130-100000"))
+    }
+
     @Test fun metaListsMissingSensors() {
         val dir = tmp.newFolder("m")
         val meta = SessionMeta("1", "d", listOf("accel"), listOf("pressure"), 5L, "t")

@@ -28,6 +28,9 @@ class SessionWriter(
     @Volatile var failed: Boolean = false
         private set
 
+    /** Tras [close] no se escribe nada más: reabrir un CSV lo truncaría (FileOutputStream sin append). */
+    private var closed = false
+
     private val writers = HashMap<String, BufferedWriter>()
     // El Writer crudo de cada archivo: tras un fallo se cierra éste y se descarta el búfer.
     private val rawWriters = HashMap<String, Writer>()
@@ -59,7 +62,7 @@ class SessionWriter(
 
     /** Escribe `meta.json` entero (se puede llamar al empezar y de nuevo al cerrar). */
     @Synchronized fun meta(m: SessionMeta) {
-        if (failed) return
+        if (failed || closed) return
         // Se escribe a un temporal y se renombra: si falla a medias, el meta.json anterior sigue intacto.
         val tmp = File(dir, SessionFormat.META_FILE + ".tmp")
         val target = File(dir, SessionFormat.META_FILE)
@@ -77,6 +80,7 @@ class SessionWriter(
     }
 
     @Synchronized override fun close() {
+        closed = true
         if (!failed) {
             for (w in writers.values) {
                 try { w.flush() } catch (e: IOException) { failed = true; break }
@@ -91,7 +95,7 @@ class SessionWriter(
     }
 
     private fun line(file: String, header: String, row: String) {
-        if (failed) return
+        if (failed || closed) return
         try {
             val w = writers.getOrPut(file) {
                 val raw = openWriter(File(dir, file))

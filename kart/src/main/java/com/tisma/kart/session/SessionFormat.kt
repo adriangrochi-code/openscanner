@@ -20,6 +20,14 @@ object SessionFormat {
     val EVENTS_HEADER = "t_ns,event,detail"
 
     fun file(dir: File, name: String) = File(dir, name)
+
+    /** Carpeta `root/name`; si ya existe, `name-2`, `name-3`…: una sesión nunca pisa a otra. */
+    fun uniqueDir(root: File, name: String): File {
+        var dir = File(root, name)
+        var n = 2
+        while (dir.exists()) dir = File(root, "$name-${n++}")
+        return dir
+    }
 }
 
 data class ImuRow(val tNs: Long, val type: String, val x: Double, val y: Double, val z: Double)

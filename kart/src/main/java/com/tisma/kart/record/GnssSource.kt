@@ -57,7 +57,9 @@ class GnssSource(private val context: Context, private val writer: SessionWriter
     fun stop() {
         runCatching { lm.removeUpdates(this) }
         runCatching { lm.unregisterGnssMeasurementsCallback(rawCallback) }
-        thread?.quitSafely(); thread = null
+        // Se espera a que el hilo termine lo encolado: el servicio cierra el escritor justo después.
+        thread?.let { it.quitSafely(); it.join(JOIN_MS) }
+        thread = null
     }
 
     /** Copia de los instantes de los fixes recientes, en orden. */
@@ -107,5 +109,6 @@ class GnssSource(private val context: Context, private val writer: SessionWriter
 
     private companion object {
         const val KEEP_NS = 5_000_000_000L
+        const val JOIN_MS = 500L
     }
 }
