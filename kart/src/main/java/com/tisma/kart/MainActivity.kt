@@ -280,6 +280,7 @@ class MainActivity : ComponentActivity() {
             if (cameraGranted && !cameraBound) { cameraBound = true; recorder.bind(previewView) }
         }
         LaunchedEffect(screen) {
+            // HUD: el sensor elige el lado al entrar y luego se fija (ver abajo), así un bache no lo gira 180°.
             requestedOrientation = if (screen == Screen.HUD) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             // El HUD usa toda la pantalla; las barras vuelven deslizando desde el borde.
@@ -288,6 +289,10 @@ class MainActivity : ComponentActivity() {
                 if (screen == Screen.HUD) hide(WindowInsetsCompat.Type.systemBars())
                 else show(WindowInsetsCompat.Type.systemBars())
             }
+        }
+        // Primer diseño en horizontal dentro del HUD: se bloquea esa rotación (LOCKED = la actual).
+        LaunchedEffect(screen, landscape) {
+            if (screen == Screen.HUD && landscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
         }
         // Arranque y reanudación del video: se reevalúa con cada cambio (p. ej. al llegar el Finalize
         // de la sesión anterior, parada desde la notificación) y tras cada intento (videoAttempts).

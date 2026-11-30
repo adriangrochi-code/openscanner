@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -39,6 +39,7 @@ import com.tisma.kart.hud.GpsChip
 import com.tisma.kart.hud.HudModel
 import com.tisma.kart.hud.gpsChipText
 import com.tisma.kart.record.LiveState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -52,7 +53,8 @@ fun HudScreen(model: HudModel, live: LiveState, video: VideoStatus, onStop: () -
         Modifier
             .fillMaxSize()
             .background(KartColors.Background)   // opaco: tapa la vista de la cámara que queda debajo
-            .systemBarsPadding()
+            // Barras y recorte de la cámara frontal (agujero): nada tapa REC ni el tiempo.
+            .safeDrawingPadding()
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -139,7 +141,11 @@ private fun StatusLine(text: String, color: Color) {
     }
 }
 
-/** «PARAR» se dispara tras mantenerlo pulsado 1 s: un toque accidental no corta la sesión. */
+/**
+ * «PARAR» se dispara tras mantenerlo pulsado 1 s: un toque accidental no corta la sesión. El disparo
+ * va por tiempo (delay); la animación sólo pinta el relleno, así funciona aunque las animaciones
+ * del sistema estén desactivadas (con escala 0 la animación termina al instante).
+ */
 @Composable
 private fun HoldToStopButton(onStop: () -> Unit, modifier: Modifier) {
     val progress = remember { Animatable(0f) }
@@ -154,13 +160,18 @@ private fun HoldToStopButton(onStop: () -> Unit, modifier: Modifier) {
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown()
+                    var fired = false
                     val job = scope.launch {
-                        progress.snapTo(0f)
-                        progress.animateTo(1f, tween(HOLD_MS, easing = LinearEasing))
+                        launch {
+                            progress.snapTo(0f)
+                            progress.animateTo(1f, tween(HOLD_MS, easing = LinearEasing))
+                        }
+                        delay(HOLD_MS.toLong())
+                        fired = true
                         stop()
                     }
                     waitForUpOrCancellation()
-                    if (progress.value < 1f) {
+                    if (!fired) {
                         job.cancel()
                         scope.launch { progress.animateTo(0f, tween(150)) }
                     }
