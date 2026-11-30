@@ -99,12 +99,37 @@ class TranslationKalman(
 
     /**
      * Gira posición y velocidad `angleRad` alrededor de Z (el marco mundo se reorientó en rumbo).
-     * La covarianza no se toca. La aceleración guardada para el trapecio también es del mundo.
+     * La aceleración guardada para el trapecio también es del mundo. La covarianza sigue al marco:
+     * P ← T·P·Tᵀ, con T = Rz en las filas x/y de posición y de velocidad (y la identidad en el
+     * resto: el sesgo es del dispositivo). Los clones del MSCKF no se giran (en vehículo no hay
+     * odometría visual).
      */
     fun rotateYaw(angleRad: Double) {
         val c = kotlin.math.cos(angleRad); val s = kotlin.math.sin(angleRad)
         fun rz(u: Vec3) = Vec3(c * u.x - s * u.y, s * u.x + c * u.y, u.z)
         p = rz(p); v = rz(v); prevAccel = prevAccel?.let(::rz)
+        val n = dim
+        // T·P: se mezclan las filas (0, 1) y (3, 4); luego (T·P)·Tᵀ: las mismas columnas.
+        for (r0 in intArrayOf(0, 3)) for (j in 0 until n) {
+            val a = P[r0 * n + j]; val b2 = P[(r0 + 1) * n + j]
+            P[r0 * n + j] = c * a - s * b2; P[(r0 + 1) * n + j] = s * a + c * b2
+        }
+        for (c0 in intArrayOf(0, 3)) for (i in 0 until n) {
+            val a = P[i * n + c0]; val b2 = P[i * n + c0 + 1]
+            P[i * n + c0] = c * a - s * b2; P[i * n + c0 + 1] = s * a + c * b2
+        }
+    }
+
+    /**
+     * Fija la posición horizontal (x, y) a una medida absoluta con incertidumbre `std` (m), sin
+     * correlaciones con el resto del estado: lo integrado antes ya no informa de ella.
+     */
+    fun resetHorizontalPosition(x: Double, y: Double, std: Double) {
+        p = Vec3(x, y, p.z)
+        for (i in 0..1) {
+            for (j in 0 until dim) { P[i * dim + j] = 0.0; P[j * dim + i] = 0.0 }
+            P[i * dim + i] = std * std
+        }
     }
 
     /** Velocidad nula (reposo). */
