@@ -66,6 +66,20 @@ probado en Tisma Scanner (`app/.../ins/`): se reutiliza en vez de escribirlo de 
     donde más se pierde, con el consejo.
   - Proveedor de mapa por decidir (OpenStreetMap gratis; satelital con licencia/costo).
 
+## Interfaz (maquetas 2026-11-30)
+
+Maquetas: https://claude.ai/artifact/PpZcqVk6bqWEBvsNuYED2A (privadas del dueño). Estilo de
+telemetría profesional: fondo oscuro, números grandes en tipografía condensada, verde = gana,
+naranja = pierde (con signo, no sólo color).
+
+- **HUD en vivo (aprobado como base del estilo):** teléfono horizontal; delta contra la mejor
+  vuelta grande al centro con barra; tiempo de vuelta, sectores, velocidad, g, minimapa con el
+  tramo techado; aviso corto por curva; chip «SIN GPS · ESTIMADO» cuando corresponde.
+- **Grilla / grabar:** debe verse la vista de la cámara (encuadre) con indicador REC, compacta
+  para no tapar el resto; checklist (montaje, GPS, quieto en la grilla), vueltas de calibración.
+- Aceleración, resumen de sesión y «dónde mejorar»: aceptadas por ahora; el dueño las ajustará
+  al probar en pista.
+
 ## No objetivos (v1)
 
 Exportar video con HUD, suscripción/cuentas/pagos, GoPro o cámara Bluetooth, sensor de velocidad
