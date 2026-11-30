@@ -16,6 +16,29 @@ Branch `scanner/next`. Newest first. Each entry says what was done, what was tes
   BUNDLED_DLLS.txt still says what would be owed if that ever changed. The scanner app stays AGPL-3.0; the LICENSE
   file waits for the owner's direct confirmation.
 
+## 2026-11-30: kart app 0.1, final review fixes
+
+- Video is written in 5-minute segments (`video.mp4`, `video-2.mp4`, ...; `video_segment` in events.csv): if the
+  process dies only the current segment is lost. A video attempt only counts as working when CameraX sends its
+  Start; after 20 attempts without one (500 ms apart, also for resumes after a cut) the HUD says "Sin video" and
+  events.csv gets one `video_give_up`. If the camera refuses 60 fps it binds again without a frame-rate target (30).
+- Tapping the "Grabando sesión" notification returns to the same activity (singleTask) instead of stacking a second
+  one that cut the video. Only precise location counts as GPS: with "Approximate" the grid says so and the HUD says
+  GPS is off. Raw GNSS uses full tracking on Android 12+. The HUD locks the landscape side it entered with, keeps
+  REC/time clear of the camera cut-out, and PARAR fires after 1 s by time (works with animations off).
+- Signing: `kart/debug.keystore` is a fixed debug key committed on purpose (debug only, password "android", not a
+  secret), so a new APK installs over the old one without uninstalling (which would delete the sessions);
+  `hasFragileUserData` makes Android offer to keep the data on uninstall.
+- Tested: `:kart:testDebugUnitTest` 75 tests (new: video attempt cap/give-up, segment roll-over classification,
+  precise vs approximate location, sessions folder), `:ins:test` 61, `:kart:assembleDebug` (signed with the
+  committed key, SHA-256 AB:59:5C:EA:…:F5:CA) and `:app:assembleDebug`. Still nothing run on a phone.
+- **To check on the first phone run**: permission flow on Android 14/15 (camera, precise location, notifications;
+  recording still starts if some are refused); tap the notification while recording (same screen, video keeps
+  going); lock the screen during a session and unlock (video resumes in `video-2.mp4`); "Detener" from the
+  notification (back to the grid, `video_stop` and `stop` in events.csv); a recording of 30 min or more (segments
+  every 5 min, heat, battery, no gaps longer than about a second between segments); choose "Approximate" location
+  (grid warning, HUD "GPS APAGADO"); installing a newer APK over this one keeps the sessions.
+
 ## 2026-11-30: kart app 0.1 (`:kart`, recording)
 
 - What exists: a separate Android app (`com.tisma.kart`) that records a kart session to
