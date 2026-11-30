@@ -99,6 +99,20 @@ La app debe llegar a todas esas capacidades, más lo que la distingue:
 - Orden propuesto: 0.1 grabación → vueltas/delta/0-100 → editor de HUD (video + en vivo) →
   referencia de pista refinada → coaching → GPS externo y exportaciones → cámaras externas.
 
+## Versión 0.2 (decisiones del dueño, 2026-11-30)
+
+- **HUD en pista rediseñado:** la cámara en vivo al centro y grande (REC + tiempo arriba a la
+  izquierda, estado GPS arriba a la derecha, aviso de curva abajo sobre la imagen); a la
+  izquierda vuelta actual con su tiempo, delta contra la mejor con barra, última y mejor; a la
+  derecha velocidad grande, g y PARAR (mantener). Maqueta `Main` actualizada.
+- **Línea de meta:** se marca parado sobre la línea antes de salir («Estoy en la línea de meta»
+  en la grilla) y se guarda por pista (por ubicación). Respaldo: si no se marcó, detección
+  automática al cerrar la primera vuelta (la primera vuelta no cuenta).
+- **0.2 incluye:** HUD nuevo, línea de meta, cronometraje de vueltas (actual, última, mejor),
+  delta en vivo contra la mejor, medición 0-100 y cada 10 km/h, y la lista de vueltas por sesión.
+  Sectores, aviso de curva, mapa y coaching quedan para después (el aviso de curva de la maqueta
+  no se muestra con valores falsos).
+
 ## No objetivos (v1)
 
 Exportar video con HUD, suscripción/cuentas/pagos, GoPro o cámara Bluetooth, sensor de velocidad
