@@ -46,7 +46,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import com.tisma.kart.camera.VideoRecorder
+import com.tisma.kart.hud.LocationAccess
 import com.tisma.kart.hud.hudModelOf
+import com.tisma.kart.hud.locationAccess
 import com.tisma.kart.record.LiveState
 import com.tisma.kart.record.LiveStateBus
 import com.tisma.kart.record.RecordingService
@@ -86,7 +88,8 @@ class MainActivity : ComponentActivity() {
 
     private var screen by mutableStateOf(Screen.GRID)
     private var cameraGranted by mutableStateOf(false)
-    private var locationGranted by mutableStateOf(false)
+    /** Sólo la ubicación precisa da GPS; «aproximada» se avisa en la grilla. */
+    private var location by mutableStateOf(LocationAccess.NONE)
     private var cameraBound = false
 
     /** Sesión (carpeta) para la que este grabador ya arrancó video con éxito; null = ninguna. */
@@ -151,8 +154,10 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshPermissions() {
         cameraGranted = granted(Manifest.permission.CAMERA)
-        locationGranted = granted(Manifest.permission.ACCESS_FINE_LOCATION) ||
-            granted(Manifest.permission.ACCESS_COARSE_LOCATION)
+        location = locationAccess(
+            fine = granted(Manifest.permission.ACCESS_FINE_LOCATION),
+            coarse = granted(Manifest.permission.ACCESS_COARSE_LOCATION),
+        )
     }
 
     private fun missingPermissions(): Array<String> {
@@ -331,7 +336,7 @@ class MainActivity : ComponentActivity() {
                 Screen.GRID -> GridScreen(
                     live = live,
                     camera = CameraUi(cameraGranted, quality),
-                    locationGranted = locationGranted,
+                    location = location,
                     mounted = mounted,
                     onMountedChange = { mounted = it },
                     onStart = ::onStartPressed,

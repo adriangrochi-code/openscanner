@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.positionInRoot
@@ -30,6 +31,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tisma.kart.hud.LocationAccess
 import com.tisma.kart.hud.elapsedText
 import com.tisma.kart.hud.gpsChecklistText
 import com.tisma.kart.record.GpsStatus
@@ -52,7 +54,7 @@ data class CameraUi(
 fun GridScreen(
     live: LiveState,
     camera: CameraUi,
-    locationGranted: Boolean,
+    location: LocationAccess,
     mounted: Boolean,
     onMountedChange: (Boolean) -> Unit,
     onStart: () -> Unit,
@@ -94,7 +96,7 @@ fun GridScreen(
                 hint = if (mounted) null else "Tocá para confirmar",
                 modifier = Modifier.clickable { onMountedChange(!mounted) },
             )
-            GpsRow(live, locationGranted)
+            GpsRow(live, location)
             CameraRow(camera)
             StillRow(live)
         }
@@ -174,18 +176,20 @@ private fun CameraBox(live: LiveState, camera: CameraUi, onPreviewBounds: (Rect)
 }
 
 @Composable
-private fun CheckRow(state: CheckState, text: String, hint: String? = null, modifier: Modifier = Modifier) {
+private fun CheckRow(
+    state: CheckState, text: String, hint: String? = null, modifier: Modifier = Modifier, textColor: Color = KartColors.Text,
+) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         CheckMark(state)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(text, color = KartColors.Text, fontSize = 16.sp)
+            Text(text, color = textColor, fontSize = 16.sp)
             if (hint != null) Text(hint, color = KartColors.Secondary, fontSize = 13.sp)
         }
     }
 }
 
 @Composable
-private fun GpsRow(live: LiveState, locationGranted: Boolean) {
+private fun GpsRow(live: LiveState, location: LocationAccess) {
     when {
         // Grabando, el estado es el del servicio; antes de grabar el GNSS aún no está encendido.
         live.recording -> CheckRow(
@@ -196,7 +200,12 @@ private fun GpsRow(live: LiveState, locationGranted: Boolean) {
             },
             gpsChecklistText(live.gpsStatus),
         )
-        !locationGranted -> CheckRow(CheckState.WARNING, gpsChecklistText(GpsStatus.Off), "Sin permiso de ubicación")
+        // Con «aproximada» GnssSource no arranca: el HUD dirá «GPS APAGADO».
+        location == LocationAccess.APPROXIMATE ->
+            CheckRow(CheckState.WARNING, "Ubicación aproximada: activá \"precisa\"", "Sin GPS hasta activarla en Ajustes",
+                textColor = KartColors.Estimated)
+        location == LocationAccess.NONE ->
+            CheckRow(CheckState.WARNING, gpsChecklistText(GpsStatus.Off), "Sin permiso de ubicación")
         else -> CheckRow(CheckState.PENDING, "GPS listo para buscar señal", "Se enciende al empezar a grabar")
     }
 }

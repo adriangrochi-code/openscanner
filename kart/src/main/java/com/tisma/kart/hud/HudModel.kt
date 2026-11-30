@@ -61,3 +61,18 @@ fun gpsChecklistText(g: GpsStatus): String = when (g) {
     GpsStatus.Searching -> "Buscando señal de GPS"
     GpsStatus.Off -> "Sin GPS: se graba igual, con posición estimada"
 }
+
+/** Permiso de ubicación concedido, tal como lo usa la grabación. */
+enum class LocationAccess {
+    /** Ubicación precisa: hay GPS. */
+    PRECISE,
+    /** Sólo aproximada (Android 12+ deja elegirla): GnssSource necesita la precisa, así que no hay GPS. */
+    APPROXIMATE,
+    NONE,
+}
+
+fun locationAccess(fine: Boolean, coarse: Boolean): LocationAccess = when {
+    fine -> LocationAccess.PRECISE
+    coarse -> LocationAccess.APPROXIMATE
+    else -> LocationAccess.NONE
+}
