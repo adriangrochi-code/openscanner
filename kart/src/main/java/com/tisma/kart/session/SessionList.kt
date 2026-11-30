@@ -16,7 +16,7 @@ data class SessionSummary(
 
 /**
  * Archivo para el siguiente tramo de video de la sesión: `video.mp4` el primero y, si la grabación
- * se cortó y se reanuda, `video-2.mp4`, `video-3.mp4`… (nunca se pisa uno anterior).
+ * se cortó y se reanuda o pasó a otro segmento de 5 min, `video-2.mp4`, `video-3.mp4`… (nunca se pisa uno anterior).
  */
 fun nextVideoFile(dir: File): File {
     var f = File(dir, SessionFormat.VIDEO_FILE)

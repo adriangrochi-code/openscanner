@@ -18,6 +18,7 @@ import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.tisma.kart.session.nextVideoFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -25,19 +26,42 @@ import java.io.File
 /** Texto de calidad, p. ej. «1080p 60». Lógica pura, probada en JVM. */
 fun qualityLabel(heightPx: Int, fps: Int): String = "${heightPx}p $fps"
 
-/**
- * Detalle de `video_stop`. [reason] no nulo = corte provocado por nosotros (p. ej. "rebind");
- * si no se pidió parar ni hay motivo, la grabación se interrumpió (ciclo de vida, error del sistema).
- */
-fun stopDetail(stopRequested: Boolean, reason: String?, hasError: Boolean, error: Int): String = when {
-    reason != null -> "interrumpido ($reason)"
-    !stopRequested -> "interrumpido (error $error)"
-    hasError -> "error $error"
-    else -> "ok"
+/** Duración de cada archivo de video: si el proceso muere, sólo se pierde el segmento en curso (sin moov). */
+const val VIDEO_SEGMENT_MS = 5 * 60_000L
+
+/** Cómo terminó una grabación de CameraX (su `Finalize`). */
+enum class FinalizeKind {
+    /** Pedida vía stop(). */
+    STOPPED,
+    /** Límite de duración (o de tamaño, ~4 GB) alcanzado sin pedirlo: se sigue en el próximo archivo. */
+    ROLL_OVER,
+    /** Corte no pedido (ciclo de vida, error del sistema, rebind): la UI reanuda al volver. */
+    INTERRUPTED,
 }
 
-/** Cualquier corte no pedido vía stop() (incluido el rebind) cuenta como interrupción. */
-fun wasInterruptedCut(stopRequested: Boolean, reason: String?): Boolean = reason != null || !stopRequested
+fun finalizeKind(stopRequested: Boolean, reason: String?, hasError: Boolean, error: Int): FinalizeKind = when {
+    reason != null -> FinalizeKind.INTERRUPTED
+    stopRequested -> FinalizeKind.STOPPED
+    hasError && (error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED ||
+        error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED) -> FinalizeKind.ROLL_OVER
+    else -> FinalizeKind.INTERRUPTED
+}
+
+/**
+ * Detalle del evento de cierre. [reason] no nulo = corte provocado por nosotros (p. ej. "rebind");
+ * si no se pidió parar ni hay motivo, la grabación se interrumpió (ciclo de vida, error del sistema),
+ * salvo el límite de un segmento, que es un cambio de archivo esperado.
+ */
+fun stopDetail(stopRequested: Boolean, reason: String?, hasError: Boolean, error: Int): String =
+    when (finalizeKind(stopRequested, reason, hasError, error)) {
+        FinalizeKind.ROLL_OVER -> "segmento (error $error)"
+        FinalizeKind.INTERRUPTED -> if (reason != null) "interrumpido ($reason)" else "interrumpido (error $error)"
+        FinalizeKind.STOPPED -> if (hasError) "error $error" else "ok"
+    }
+
+/** Cualquier corte no pedido vía stop() (incluido el rebind) cuenta como interrupción; el cambio de segmento no. */
+fun wasInterruptedCut(stopRequested: Boolean, reason: String?, hasError: Boolean = false, error: Int = 0): Boolean =
+    finalizeKind(stopRequested, reason, hasError, error) == FinalizeKind.INTERRUPTED
 
 /** Elige 60 fps si algún rango soportado lo alcanza; si no, 30. */
 fun chooseFps(ranges: Collection<Pair<Int, Int>>): Int =
@@ -106,6 +130,8 @@ class VideoRecorder(private val context: Context, private val lifecycleOwner: Li
     /**
      * Empieza a grabar en [file] (sin audio). [onEvent] recibe `video_start` al arrancar de verdad
      * y `video_stop` al finalizar (detalle = error si lo hay), con `elapsedRealtimeNanos`.
+     * Cada [VIDEO_SEGMENT_MS] el archivo se cierra y la grabación sigue sola en el siguiente
+     * (`video-2.mp4`, …): `video_segment` en vez de `video_stop`, y luego otro `video_start`.
      * Devuelve false si no empezó: cámara sin enlazar, otra grabación aún sin cerrar (su Finalize
      * no llegó) o fallo al preparar. Quien llama debe reintentar más tarde.
      */
@@ -116,21 +142,16 @@ class VideoRecorder(private val context: Context, private val lifecycleOwner: Li
         stopRequested = false; stopReason = null; _wasInterrupted.value = false
         return runCatching {
             file.parentFile?.mkdirs()
+            val options = FileOutputOptions.Builder(file).setDurationLimitMillis(VIDEO_SEGMENT_MS).build()
             recording = capture.output
-                .prepareRecording(context, FileOutputOptions.Builder(file).build())
+                .prepareRecording(context, options)
                 .start(ContextCompat.getMainExecutor(context)) { ev ->
                     when (ev) {
                         is VideoRecordEvent.Start -> {
                             _recordingActive.value = true
                             onEvent(SystemClock.elapsedRealtimeNanos(), "video_start", "")
                         }
-                        is VideoRecordEvent.Finalize -> {
-                            val detail = stopDetail(stopRequested, stopReason, ev.hasError(), ev.error)
-                            if (wasInterruptedCut(stopRequested, stopReason)) _wasInterrupted.value = true
-                            recording = null
-                            _recordingActive.value = false
-                            onEvent(SystemClock.elapsedRealtimeNanos(), "video_stop", detail)
-                        }
+                        is VideoRecordEvent.Finalize -> onFinalize(ev, file, onEvent)
                         else -> {}
                     }
                 }
@@ -141,6 +162,26 @@ class VideoRecorder(private val context: Context, private val lifecycleOwner: Li
             onEvent(SystemClock.elapsedRealtimeNanos(), "video_stop", "no se pudo iniciar: ${it.message}")
             false
         }
+    }
+
+    private fun onFinalize(ev: VideoRecordEvent.Finalize, file: File, onEvent: (Long, String, String) -> Unit) {
+        val kind = finalizeKind(stopRequested, stopReason, ev.hasError(), ev.error)
+        val detail = stopDetail(stopRequested, stopReason, ev.hasError(), ev.error)
+        recording = null
+        if (kind == FinalizeKind.ROLL_OVER) {
+            // Cambio de segmento esperado: no es un corte ni cuenta como reintento. Sigue enseguida
+            // en el próximo archivo (misma rotación); el HUD sigue en «Video» sin parpadear.
+            val next = nextVideoFile(file.parentFile ?: return)
+            onEvent(SystemClock.elapsedRealtimeNanos(), "video_segment", "${file.name} → ${next.name}; $detail")
+            if (start(next, onEvent)) return
+            // start() ya dejó su video_stop «no se pudo iniciar»: la UI lo reanuda como un corte.
+            _wasInterrupted.value = true
+            _recordingActive.value = false
+            return
+        }
+        if (kind == FinalizeKind.INTERRUPTED) _wasInterrupted.value = true
+        _recordingActive.value = false
+        onEvent(SystemClock.elapsedRealtimeNanos(), "video_stop", detail)
     }
 
     /**
