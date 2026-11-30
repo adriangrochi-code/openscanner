@@ -21,7 +21,7 @@ class SessionReader(private val dir: File) {
 
     fun meta(): SessionMeta? {
         val f = File(dir, SessionFormat.META_FILE)
-        return if (f.isFile) MetaJson.read(f.readText()) else null
+        return if (f.isFile) MetaJson.read(f.readText(Charsets.UTF_8)) else null
     }
 
     private fun d(s: String): Double? = if (s.isEmpty()) null else s.toDouble()
@@ -30,7 +30,7 @@ class SessionReader(private val dir: File) {
         val file = File(dir, name)
         if (!file.isFile) return@sequence
         var first = true
-        file.bufferedReader().use { r ->
+        file.bufferedReader(Charsets.UTF_8).use { r ->
             for (line in completeLines(r)) {
                 if (first) { first = false; continue } // cabecera
                 if (line.isEmpty()) continue

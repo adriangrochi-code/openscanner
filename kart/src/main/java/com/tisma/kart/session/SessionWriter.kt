@@ -3,9 +3,12 @@ package com.tisma.kart.session
 import java.io.BufferedWriter
 import java.io.Closeable
 import java.io.File
-import java.io.FileWriter
 import java.io.IOException
+import java.io.OutputStreamWriter
 import java.io.Writer
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Escribe una sesión en `dir`. Un `BufferedWriter` por archivo, con `flush()` cada
@@ -18,12 +21,16 @@ import java.io.Writer
 class SessionWriter(
     private val dir: File,
     private val flushEveryMs: Long = 500,
-    private val openWriter: (File) -> Writer = { FileWriter(it) },
+    private val openWriter: (File) -> Writer = { OutputStreamWriter(java.io.FileOutputStream(it), StandardCharsets.UTF_8) },
+    /** Escribe el contenido de un archivo pequeño (meta.json.tmp); inyectable en las pruebas. */
+    private val writeFile: (File, String) -> Unit = { f, text -> f.writeText(text, StandardCharsets.UTF_8) },
 ) : Closeable {
     @Volatile var failed: Boolean = false
         private set
 
     private val writers = HashMap<String, BufferedWriter>()
+    // El Writer crudo de cada archivo: tras un fallo se cierra éste y se descarta el búfer.
+    private val rawWriters = HashMap<String, Writer>()
     private var lastFlushNs = System.nanoTime()
 
     init {
@@ -53,26 +60,43 @@ class SessionWriter(
     /** Escribe `meta.json` entero (se puede llamar al empezar y de nuevo al cerrar). */
     @Synchronized fun meta(m: SessionMeta) {
         if (failed) return
+        // Se escribe a un temporal y se renombra: si falla a medias, el meta.json anterior sigue intacto.
+        val tmp = File(dir, SessionFormat.META_FILE + ".tmp")
+        val target = File(dir, SessionFormat.META_FILE)
         try {
-            File(dir, SessionFormat.META_FILE).writeText(MetaJson.write(m))
+            writeFile(tmp, MetaJson.write(m))
+            try {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (e: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
         } catch (e: IOException) {
             failed = true
+            tmp.delete()
         }
     }
 
     @Synchronized override fun close() {
-        for (w in writers.values) {
-            try { w.flush() } catch (e: IOException) { failed = true }
+        if (!failed) {
+            for (w in writers.values) {
+                try { w.flush() } catch (e: IOException) { failed = true; break }
+            }
+        }
+        // Tras un fallo NO se vacía el BufferedWriter (un flush que lanza no limpia su búfer y
+        // volvería a añadir todo el texto): se descarta y sólo se cierran los Writer crudos.
+        for (w in rawWriters.values) {
             try { w.close() } catch (e: IOException) { failed = true }
         }
-        writers.clear()
+        writers.clear(); rawWriters.clear()
     }
 
     private fun line(file: String, header: String, row: String) {
         if (failed) return
         try {
             val w = writers.getOrPut(file) {
-                BufferedWriter(openWriter(File(dir, file))).also { it.write(header); it.write("\n") }
+                val raw = openWriter(File(dir, file))
+                rawWriters[file] = raw
+                BufferedWriter(raw).also { it.write(header); it.write("\n") }
             }
             w.write(row); w.write("\n")
             val now = System.nanoTime()

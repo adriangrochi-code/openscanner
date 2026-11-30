@@ -38,7 +38,7 @@ internal object MetaJson {
             c == '\n' -> append("\\n")
             c == '\r' -> append("\\r")
             c == '\t' -> append("\\t")
-            c < ' ' -> append("\\u%04x".format(c.code))
+            c < ' ' -> append("\\u%04x".format(java.util.Locale.ROOT, c.code))
             else -> append(c)
         }
         append('"')

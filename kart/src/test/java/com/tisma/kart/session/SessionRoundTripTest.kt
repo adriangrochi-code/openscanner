@@ -82,4 +82,47 @@ class SessionRoundTripTest {
         assertTrue(rows.isNotEmpty() && rows.size < 20)
         assertEquals(rows.indices.map { it.toLong() }, rows.map { it.tNs })
     }
+
+    @Test fun closeAfterPartialWriteDoesNotDuplicateBufferedText() {
+        val dir = tmp.newFolder("p")
+        var calls = 0
+        val w = SessionWriter(dir, flushEveryMs = 0, openWriter = { file ->
+            object : Writer() {
+                val real = file.writer(Charsets.UTF_8)
+                override fun write(cbuf: CharArray, off: Int, len: Int) {
+                    // Disco lleno a medias: la línea 7 se escribe sólo a la mitad y luego lanza.
+                    if (++calls >= 8) { real.write(cbuf, off, len / 2); real.flush(); throw IOException("disco lleno") }
+                    real.write(cbuf, off, len)
+                }
+                override fun flush() { real.flush() }
+                override fun close() { real.close() }
+            }
+        })
+        for (i in 0 until 20) w.imu(1000L + i, "accel", 1.0, 2.0, 3.0)
+        assertTrue(w.failed)
+        w.close()
+        val text = File(dir, "imu.csv").readText()
+        // Cada línea completa aparece una sola vez y lo que sigue a la última es un resto parcial.
+        val complete = text.substring(0, text.lastIndexOf('\n') + 1).lines().filter { it.isNotEmpty() }
+        assertEquals(complete.size, complete.toSet().size)
+        assertTrue(text.length - text.lastIndexOf('\n') - 1 < "1007,accel,1.0,2.0,3.0".length)
+        val rows = SessionReader(dir).imu().toList()
+        assertEquals(complete.size - 1, rows.size) // menos la cabecera
+        assertEquals(rows.indices.map { 1000L + it }, rows.map { it.tNs })
+    }
+
+    @Test fun failedSecondMetaKeepsFirstMeta() {
+        val dir = tmp.newFolder("f")
+        var n = 0
+        val first = SessionMeta("1", "d", listOf("accel"), emptyList(), 1L, "t0")
+        val w = SessionWriter(dir, writeFile = { f, text ->
+            if (++n == 2) { f.writeText(text.take(10)); throw IOException("disco lleno") }
+            f.writeText(text)
+        })
+        w.meta(first)
+        w.meta(SessionMeta("2", "d", listOf("accel"), listOf("pressure"), 2L, "t1"))
+        assertTrue(w.failed)
+        assertEquals(first, SessionReader(dir).meta())
+        assertFalse(File(dir, "meta.json.tmp").exists())
+    }
 }
