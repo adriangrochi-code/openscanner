@@ -46,6 +46,13 @@ class KartSim(
     private val initialHeadingDeg: Double = 0.0,
     /** Retraso del GNSS (s). 0 = sin retraso (las salidas de siempre). */
     private val gnssLatencyS: Double = 0.0,
+    /** Radio de las curvas del óvalo (m). A 20 m/s: 30 m ≈ 1,36 g, 20 m ≈ 2 g. */
+    private val radius: Double = RADIUS,
+    /**
+     * Derrape en las curvas (grados): el chasis apunta este ángulo hacia dentro de la curva
+     * respecto de la velocidad. Entra y sale en rampa ([SLIP_RAMP_S]); el giróscopo lo ve.
+     */
+    private val slipDeg: Double = 0.0,
 ) {
     private val rnd = Random(seed)
     private fun gauss() = sqrt(-2 * ln(rnd.nextDouble(1e-12, 1.0))) * cos(2 * PI * rnd.nextDouble())
@@ -73,11 +80,37 @@ class KartSim(
         val segs = ArrayList<Seg>()
         segs += launchSegs(speed)
         val launchDist = speed * speed / (2 * LAUNCH_ACCEL)
-        val semi = Seg(PI * RADIUS / speed, 0.0, speed / RADIUS)
+        val semi = Seg(PI * radius / speed, 0.0, speed / radius)
         repeat(laps) { lap ->
             val first = if (lap == 0) (STRAIGHT - launchDist).coerceAtLeast(0.0) else STRAIGHT
             segs += Seg(first / speed, 0.0, 0.0); segs += semi
             segs += Seg(STRAIGHT / speed, 0.0, 0.0); segs += semi
+        }
+        return run(segs)
+    }
+
+    /**
+     * Circuito mixto: arranque y `laps` vueltas de recta de 100 m a `fast` m/s, curva de 180° de
+     * radio `fastRadius` a `fast`, recta de 100 m frenando al final a 6 m/s² hasta `slow`, horquilla
+     * de 180° de radio `hairpinRadius` a `slow` y aceleración a 4 m/s² hasta `fast` (no se cierra:
+     * cada vuelta se desplaza, da igual para el INS).
+     * Por defecto: 20 m/s con r = 20 m (≈ 2 g) y 12,5 m/s (45 km/h) con r = 8 m (≈ 2 g, 1,56 rad/s).
+     */
+    fun track(laps: Int, fast: Double = 20.0, fastRadius: Double = 20.0, slow: Double = 12.5,
+              hairpinRadius: Double = 8.0): Sequence<SimSample> {
+        val segs = ArrayList<Seg>()
+        segs += launchSegs(fast)
+        val brake = 6.0
+        val brakeDist = (fast * fast - slow * slow) / (2 * brake)
+        val accelDist = (fast * fast - slow * slow) / (2 * LAUNCH_ACCEL)
+        repeat(laps) {
+            segs += Seg(STRAIGHT / fast, 0.0, 0.0)
+            segs += Seg(PI * fastRadius / fast, 0.0, fast / fastRadius)
+            segs += Seg((STRAIGHT - brakeDist) / fast, 0.0, 0.0)
+            segs += Seg((fast - slow) / brake, -brake, 0.0)
+            segs += Seg(PI * hairpinRadius / slow, 0.0, slow / hairpinRadius)
+            segs += Seg((fast - slow) / LAUNCH_ACCEL, LAUNCH_ACCEL, 0.0)
+            segs += Seg((STRAIGHT - accelDist).coerceAtLeast(0.0) / fast, 0.0, 0.0)
         }
         return run(segs)
     }
@@ -104,6 +137,10 @@ class KartSim(
         // Estados pasados (posición, velocidad) para el GNSS con retraso.
         val latencySamples = Math.round(gnssLatencyS * RATE).toInt()
         val past = ArrayDeque<Pair<Vec3, Vec3>>()
+        // Derrape actual del chasis (rad) y su paso máximo por muestra.
+        var slip = 0.0
+        val slipMax = Math.toRadians(slipDeg)
+        val slipStep = slipMax / (SLIP_RAMP_S * RATE)
         val g = MahonyFilter.GRAVITY
         for (seg in segs) {
             val n = Math.round(seg.seconds * RATE).toInt()
@@ -112,26 +149,29 @@ class KartSim(
                 val left = Vec3(-sin(heading), cos(heading), 0.0)
                 // Aceleración verdadera (INS): tangencial + centrípeta.
                 val aWorld = dir * seg.tangential + left * (speed * seg.yawRate)
-                // Orientación teléfono -> mundo = giro de rumbo · montaje.
-                val qWorldKart = Quat.fromRotationVector(Vec3(0.0, 0.0, heading))
+                val slipTarget = if (seg.yawRate > 0) slipMax else if (seg.yawRate < 0) -slipMax else 0.0
+                val slip1 = slip + (slipTarget - slip).coerceIn(-slipStep, slipStep)
+                val chassisRate = seg.yawRate + (slip1 - slip) / dt
+                // Orientación teléfono -> mundo = giro de rumbo (del chasis) · montaje.
+                val qWorldKart = Quat.fromRotationVector(Vec3(0.0, 0.0, heading + slip))
                 val qPhone = qWorldKart * mount
                 val specific = qPhone.conj().rotate(aWorld + Vec3(0.0, 0.0, g))
                 val noise = Vec3(gauss(), gauss(), gauss()) * vibrationStd
                 val accel = specific + accelBias + noise
-                val gyro = mount.conj().rotate(Vec3(0.0, 0.0, seg.yawRate)) +
+                val gyro = mount.conj().rotate(Vec3(0.0, 0.0, chassisRate)) +
                     Vec3(gauss(), gauss(), gauss()) * GYRO_STD
                 val vel = dir * speed
                 val t = 1_000_000_000L + i * (1_000_000_000L / RATE)
                 past.addLast(p to vel)
                 while (past.size > latencySamples + 1) past.removeFirst()
                 val fix = if (i % (RATE / GNSS_HZ) == 0L) past.first().let { (pp, vv) -> makeFix(pp, vv) } else null
-                yield(SimSample(t, accel, gyro, p, vel, fix, qPhone, seg.yawRate))
+                yield(SimSample(t, accel, gyro, p, vel, fix, qPhone, chassisRate))
                 // Avanzar (punto medio para el rumbo).
                 val v1 = speed + seg.tangential * dt
                 val h1 = heading + seg.yawRate * dt
                 val hm = heading + seg.yawRate * dt / 2
                 p = p + Vec3(cos(hm), sin(hm), 0.0) * ((speed + v1) / 2 * dt)
-                speed = v1; heading = h1; i++
+                speed = v1; heading = h1; slip = slip1; i++
             }
         }
     }
@@ -152,6 +192,8 @@ class KartSim(
         const val LAUNCH_ACCEL = 4.0
         const val STRAIGHT = 100.0
         const val RADIUS = 30.0
+        /** Tiempo (s) en que el derrape entra o sale al empezar o acabar una curva. */
+        const val SLIP_RAMP_S = 0.3
         private const val POS_STD = 2.0
         private const val SPEED_STD = 0.2
         private const val GYRO_STD = 0.002
