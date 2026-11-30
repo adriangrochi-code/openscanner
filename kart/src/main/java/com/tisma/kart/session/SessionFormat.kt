@@ -21,6 +21,12 @@ object SessionFormat {
 
     fun file(dir: File, name: String) = File(dir, name)
 
+    /**
+     * Carpeta de todas las sesiones dentro de [appFilesDir] (los archivos externos de la app, o los
+     * internos si no hay). La única definición: la usan la grabación y la lista de Sesiones.
+     */
+    fun sessionsRoot(appFilesDir: File): File = File(appFilesDir, "sessions")
+
     /** Carpeta `root/name`; si ya existe, `name-2`, `name-3`…: una sesión nunca pisa a otra. */
     fun uniqueDir(root: File, name: String): File {
         var dir = File(root, name)

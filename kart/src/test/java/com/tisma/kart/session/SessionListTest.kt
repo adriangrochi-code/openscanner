@@ -21,6 +21,10 @@ class SessionListTest {
         assertEquals("video-3.mp4", nextVideoFile(dir).name)
     }
 
+    /** Grabación y lista usan la misma carpeta: `<archivos de la app>/sessions`. */
+    @Test fun carpetaDeSesiones() =
+        assertEquals(File("/data/files", "sessions"), SessionFormat.sessionsRoot(File("/data/files")))
+
     @Test fun duracionDeStartAStop() {
         val ev = listOf(EventRow(1_000_000_000, "start", "x"), EventRow(5_000_000_000, "gps_lost", ""),
             EventRow(126_000_000_000, "stop", ""))

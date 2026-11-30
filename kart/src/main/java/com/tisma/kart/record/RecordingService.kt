@@ -165,11 +165,10 @@ class RecordingService : Service() {
         startForeground(NOTIFICATION_ID, n, type)
     }
 
-    /** `sessions/<yyyyMMdd-HHmmss>/` en los archivos externos de la app (se pueden compartir); si no, internos. */
+    /** `sessions/<yyyyMMdd-HHmmss>/` (ver [sessionsRoot]). */
     private fun newSessionDir(): File {
-        val root = getExternalFilesDir(null) ?: filesDir
         val name = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
-        return SessionFormat.uniqueDir(File(root, "sessions"), name)
+        return SessionFormat.uniqueDir(sessionsRoot(this), name)
     }
 
     private fun appVersion(): String = runCatching {
@@ -195,6 +194,10 @@ class RecordingService : Service() {
             val w = activeWriter ?: return null
             return { t, e, d -> w.event(t, e, d) }   // SessionWriter.event es @Synchronized
         }
+
+        /** Carpeta de las sesiones: archivos externos de la app (se pueden compartir); si no, internos. */
+        fun sessionsRoot(context: Context): File =
+            SessionFormat.sessionsRoot(context.getExternalFilesDir(null) ?: context.filesDir)
 
         fun start(context: Context) = context.startForegroundService(
             Intent(context, RecordingService::class.java).setAction(ACTION_START))

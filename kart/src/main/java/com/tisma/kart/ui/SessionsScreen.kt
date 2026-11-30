@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.tisma.kart.record.RecordingService
 import com.tisma.kart.session.SessionSummary
 import com.tisma.kart.session.durationText
 import com.tisma.kart.session.listSessions
@@ -47,9 +48,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-/** Carpeta de las sesiones (la misma que usa [com.tisma.kart.record.RecordingService]). */
-fun sessionsRoot(context: Context): File = File(context.getExternalFilesDir(null) ?: context.filesDir, "sessions")
 
 /** Lista de sesiones grabadas (vertical), de la más nueva a la más vieja, con «Compartir». */
 @Composable
@@ -64,7 +62,7 @@ fun SessionsScreen(
     val context = LocalContext.current
     var sessions by remember { mutableStateOf<List<SessionSummary>?>(null) }
     LaunchedEffect(Unit) {
-        sessions = withContext(Dispatchers.IO) { listSessions(sessionsRoot(context)) }
+        sessions = withContext(Dispatchers.IO) { listSessions(RecordingService.sessionsRoot(context)) }
     }
     Column(
         Modifier
