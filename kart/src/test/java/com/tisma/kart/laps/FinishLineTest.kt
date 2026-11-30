@@ -1,7 +1,6 @@
 package com.tisma.kart.laps
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,13 +30,6 @@ class FinishLineTest {
     @Test fun withHeadingKeepsPoint() {
         val l = FinishLines.withHeading(FinishLine(1.0, 2.0, null), 90.0)
         assertEquals(FinishLine(1.0, 2.0, 90.0), l)
-    }
-
-    @Test fun autoNeedsMoreThan5mps() {
-        assertNull(FinishLines.auto(0, 40.0, -3.0, 4.0, 90.0))
-        val l = FinishLines.auto(0, 40.0, -3.0, 6.0, 90.0)
-        assertNotNull(l)
-        assertEquals(FinishLine(40.0, -3.0, 90.0), l)
     }
 
     @Test fun localFrameRoundTrip() {

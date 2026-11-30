@@ -108,7 +108,7 @@ fun GridScreen(
             CheckRow(
                 if (finishLineSaved) CheckState.DONE else CheckState.PENDING,
                 finishLineChecklistText(finishLineSaved),
-                hint = if (finishLineSaved) null else "Se fija sola en la primera pasada rápida, o marcala abajo",
+                hint = if (finishLineSaved) null else "Se fija sola al cerrar la primera vuelta; mejor marcala",
             )
         }
 

@@ -59,17 +59,25 @@ class LapFeed(val line: FinishLine, lapOffset: Int = 0) {
 /**
  * Qué línea de meta usa la sesión y el cronómetro que la sigue. Puro JVM.
  *
- * - Con la primera posición busca una línea guardada cerca ([nearest]); si hay, la usa (`finish_line_set`).
- * - Si no, espera al primer punto con más de 5 m/s y rumbo ([FinishLines.auto]) y la fija ahí (`finish_line_auto`).
+ * - Con la primera posición pide la línea guardada más cercana ([lookupNearest], asíncrono: tracks.json se lee fuera
+ *   del hilo principal); si llega una y no se marcó otra, la usa (`finish_line_set`).
+ * - Mientras no haya línea, [LoopCloser] la busca al cerrar la primera vuelta y la fija ahí (`finish_line_auto`);
+ *   esa vuelta no cuenta y la vuelta 1 abre en el cierre.
  * - [setLine] (línea marcada en la grilla durante la sesión) reemplaza la que hubiera y empieza un cronómetro nuevo,
  *   que numera desde la última vuelta cerrada (laps.csv no repite números).
  */
 class LapSession(
-    private val nearest: (Double, Double) -> FinishLine?,
+    private val lookupNearest: (Double, Double, (FinishLine?) -> Unit) -> Unit,
     private val onEvent: (Long, String, String) -> Unit,
 ) {
+    private class Sample(val tNs: Long, val src: PositionSource, val lat: Double, val lon: Double,
+                         val speedMps: Double, val headingDeg: Double?)
+
     private var feed: LapFeed? = null
     private var looked = false
+    private val closer = LoopCloser()
+    private var prev: Sample? = null
+    private var lastNs = 0L
 
     /** true con una línea guardada o marcada; false sin línea o con la automática. */
     var finishLineSet = false
@@ -77,20 +85,27 @@ class LapSession(
 
     val line: FinishLine? get() = feed?.timer?.line
 
-    fun accepts(tNs: Long): Boolean = feed?.accepts(tNs) ?: true
+    fun accepts(tNs: Long): Boolean = feed?.accepts(tNs) ?: prev.let { it == null || tNs > it.tNs }
 
     /** Devuelve la vuelta cerrada, si esta posición cerró una. */
     fun onPosition(tNs: Long, src: PositionSource, lat: Double, lon: Double, speedMps: Double, headingDeg: Double?): Lap? {
+        lastNs = maxOf(lastNs, tNs)
         if (!looked) {
             looked = true
-            nearest(lat, lon)?.let { use(tNs, it, "guardada") }
+            lookupNearest(lat, lon) { found -> if (found != null && !finishLineSet) use(lastNs, found, "guardada") }
         }
-        if (feed == null) {
-            val auto = headingDeg?.let { FinishLines.auto(tNs, lat, lon, speedMps, it) } ?: return null
-            feed = LapFeed(auto)
-            onEvent(tNs, "finish_line_auto", describe(auto))
-        }
-        return feed?.onPosition(tNs, src, lat, lon, speedMps, headingDeg)
+        feed?.let { return it.onPosition(tNs, src, lat, lon, speedMps, headingDeg) }
+        if (!accepts(tNs)) return null
+        val cur = Sample(tNs, src, lat, lon, speedMps, headingDeg)
+        val before = prev
+        prev = cur
+        val auto = closer.onPosition(tNs, lat, lon, speedMps, headingDeg) ?: return null
+        val f = LapFeed(auto)
+        feed = f
+        onEvent(tNs, "finish_line_auto", describe(auto))
+        // La posición anterior queda detrás de la línea (que está en la actual): el tramo cruza y abre la vuelta 1.
+        before?.let { f.onPosition(it.tNs, it.src, it.lat, it.lon, it.speedMps, it.headingDeg) }
+        return f.onPosition(tNs, src, lat, lon, speedMps, headingDeg)
     }
 
     /** Línea marcada ahora: reemplaza a la anterior (las vueltas de la anterior quedan en laps.csv). */

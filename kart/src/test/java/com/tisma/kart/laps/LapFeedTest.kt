@@ -82,7 +82,7 @@ class LapFeedTest {
     @Test fun lapSessionUsesSavedLineFromFirstPosition() {
         var lookups = 0
         val events = ArrayList<Pair<String, String>>()
-        val s = LapSession(nearest = { _, _ -> lookups++; line }, onEvent = { _, e, d -> events += e to d })
+        val s = LapSession(lookupNearest = { _, _, done -> lookups++; done(line) }, onEvent = { _, e, d -> events += e to d })
         assertFalse(s.finishLineSet)
         assertNull(s.state(0))
         val (lat, lon) = frame.toLatLon(P2(0.0, -100.0))
@@ -94,32 +94,93 @@ class LapFeedTest {
         assertEquals(listOf("finish_line_set"), events.map { it.first })
     }
 
-    @Test fun lapSessionAutoLineAtFirstFastPoint() {
+    @Test fun lapSessionSavedLineArrivingLateReplacesNothingMarked() {
+        // La búsqueda en tracks.json es asíncrona: la línea guardada llega después de las primeras posiciones.
+        var pending: ((FinishLine?) -> Unit)? = null
         val events = ArrayList<String>()
-        val s = LapSession(nearest = { _, _ -> null }, onEvent = { _, e, _ -> events += e })
+        val s = LapSession(lookupNearest = { _, _, done -> pending = done }, onEvent = { _, e, _ -> events += e })
         val (lat, lon) = frame.toLatLon(P2(0.0, -100.0))
-        s.onPosition(1, PositionSource.GPS, lat, lon, 4.0, 0.0)
+        s.onPosition(1, PositionSource.GPS, lat, lon, 0.0, null)
         assertNull(s.state(1))
-        s.onPosition(2, PositionSource.GPS, lat, lon, 6.0, null)    // sin rumbo no se puede fijar la línea
-        assertNull(s.state(2))
-        s.onPosition(3, PositionSource.GPS, lat, lon, 6.0, 90.0)
-        assertNotNull(s.state(3))
+        pending!!(line)
+        assertTrue(s.finishLineSet)
+        assertEquals(listOf("finish_line_set"), events)
+        // Si se marcó la línea antes de que llegara la guardada, se queda la marcada.
+        var pending2: ((FinishLine?) -> Unit)? = null
+        val s2 = LapSession(lookupNearest = { _, _, done -> pending2 = done }, onEvent = { _, _, _ -> })
+        s2.onPosition(1, PositionSource.GPS, lat, lon, 0.0, null)
+        val marked = line.copy(lat = line.lat + 1e-5, headingDeg = null)
+        s2.setLine(2, marked)
+        pending2!!(line)
+        assertEquals(marked, s2.line)
+    }
+
+    /** Boxes: recta de A = (−20, −120) a B = (0, −37,5) (rumbo ≈ 14°) y luego el óvalo desde s = −37,5 (= B). */
+    private fun pitThenOval(x: Double): Pair<P2, Double> {
+        val ax = -20.0; val an = -120.0
+        val pit = Math.hypot(0.0 - ax, -37.5 - an)
+        if (x < pit) {
+            val f = x / pit
+            return P2(ax + f * (0.0 - ax), an + f * (-37.5 - an)) to Math.toDegrees(Math.atan2(-ax, -37.5 - an))
+        }
+        return Oval.at(-37.5 + (x - pit))
+    }
+
+    private fun drivePath(s: LapSession, toX: Double, path: (Double) -> Pair<P2, Double>): Pair<Long, List<Lap>> {
+        val out = ArrayList<Lap>()
+        var t = 0L
+        var x = 0.0
+        while (x <= toX) {
+            val (p, h) = path(x)
+            val (lat, lon) = frame.toLatLon(p)
+            s.onPosition(t, PositionSource.GPS, lat, lon, v, h)?.let { out += it }
+            t += stepNs
+            x += v * stepNs / 1e9
+        }
+        return t to out
+    }
+
+    @Test fun lapSessionAutoLineClosesFirstLoopFromPitLane() {
+        // Sale de boxes (primer punto rápido en boxes: antes la línea quedaba ahí y no había vueltas). La línea se
+        // fija al cerrar la primera vuelta y esa vuelta no cuenta; las siguientes sí, de 300 m / 20 s.
+        val events = ArrayList<Pair<Long, String>>()
+        val s = LapSession(lookupNearest = { _, _, done -> done(null) }, onEvent = { t, e, _ -> events += t to e })
+        val (end, laps) = drivePath(s, 85.0 + 4 * 300.0 + 10.0, ::pitThenOval)
+        assertEquals(listOf("finish_line_auto"), events.map { it.second })
+        assertTrue("se fijó a los ${events[0].first / 1e9} s", events[0].first >= 20_000_000_000L)
         assertFalse("automática no cuenta como marcada", s.finishLineSet)
-        assertEquals(listOf("finish_line_auto"), events)
-        assertEquals(90.0, s.line!!.headingDeg!!, 1e-9)
+        // La línea queda sobre el óvalo, no en boxes.
+        val p = frame.toLocal(s.line!!.lat, s.line!!.lon)
+        assertTrue("línea en $p", p.n > -70.0)
+        assertTrue("vueltas: ${laps.map { it.timeMs }}", laps.size >= 3)
+        assertEquals(1, laps[0].number)
+        for (l in laps) assertEquals(20_000.0, l.timeMs.toDouble(), 50.0)
+        // La vuelta 1 abre en el instante del cierre.
+        assertEquals(events[0].first.toDouble(), laps[0].startNs.toDouble(), 30_000_000.0)
+        assertEquals(laps.size + 1, s.state(end)!!.lapNumber)
+    }
+
+    @Test fun lapSessionWithoutLoopHasNoLine() {
+        val s = LapSession(lookupNearest = { _, _, done -> done(null) }, onEvent = { _, _, _ -> })
+        val (end, laps) = drivePath(s, 3_000.0) { x -> P2(0.0, x) to 0.0 }
+        assertTrue(laps.isEmpty())
+        assertNull(s.line)
+        assertNull(s.state(end))
+        assertNull(s.sectorTimesMs(1))
     }
 
     @Test fun lapSessionMarkedLineReplacesAuto() {
         val events = ArrayList<String>()
-        val s = LapSession(nearest = { _, _ -> null }, onEvent = { _, e, _ -> events += e })
-        val (lat, lon) = frame.toLatLon(P2(0.0, -100.0))
-        s.onPosition(1, PositionSource.GPS, lat, lon, 6.0, 0.0)
-        s.setLine(5, line.copy(headingDeg = null))
+        val s = LapSession(lookupNearest = { _, _, done -> done(null) }, onEvent = { _, e, _ -> events += e })
+        val (t1, _) = drivePath(s, 400.0) { x -> Oval.at(x) }
+        assertEquals(listOf("finish_line_auto"), events)
+        s.setLine(t1, line.copy(headingDeg = null))
         assertTrue(s.finishLineSet)
         assertNull(s.line!!.headingDeg)
         assertEquals(listOf("finish_line_auto", "finish_line_set"), events)
         // Después se sigue alimentando la línea nueva (la que lleva la vuelta) sin buscar otra.
-        s.onPosition(6, PositionSource.GPS, lat, lon, 6.0, 0.0)
+        val (lat, lon) = frame.toLatLon(P2(0.0, -100.0))
+        s.onPosition(t1 + 1, PositionSource.GPS, lat, lon, 6.0, 0.0)
         assertEquals(listOf("finish_line_auto", "finish_line_set"), events)
     }
 
@@ -139,7 +200,7 @@ class LapFeedTest {
     }
 
     @Test fun markedLineMidSessionKeepsLapNumbersIncreasing() {
-        val s = LapSession(nearest = { _, _ -> line }, onEvent = { _, _, _ -> })
+        val s = LapSession(lookupNearest = { _, _, done -> done(line) }, onEvent = { _, _, _ -> })
         val (t1, before) = driveSession(s, -50.0, 650.0, 0L)
         assertEquals(listOf(1, 2), before.map { it.number })
         // Se marca la línea (la misma) a mitad de sesión: cronómetro nuevo, pero laps.csv no repite números.
@@ -149,7 +210,7 @@ class LapFeedTest {
         assertEquals(5, s.state(t2)!!.lapNumber)
         assertNotNull(s.sectorTimesMs(4))
         // Antes de cruzar la línea nueva, la vuelta en curso es "ninguna" (no la 2 de antes).
-        val s2 = LapSession(nearest = { _, _ -> line }, onEvent = { _, _, _ -> })
+        val s2 = LapSession(lookupNearest = { _, _, done -> done(line) }, onEvent = { _, _, _ -> })
         val (t3, _) = driveSession(s2, -50.0, 350.0, 0L)
         s2.setLine(t3, line)
         assertEquals(0, s2.state(t3)!!.lapNumber)

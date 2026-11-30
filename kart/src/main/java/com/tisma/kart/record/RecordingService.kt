@@ -35,6 +35,8 @@ import com.tisma.scanner.ins.Vec3
 import com.tisma.scanner.ins.VehicleOptions
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.util.Date
@@ -64,6 +66,8 @@ class RecordingService : Service() {
     private var lastGps: GpsStatus = GpsStatus.Searching
 
     private val trackStore by lazy { TrackStore(File(filesDir, TRACKS_FILE)) }
+    /** tracks.json (lectura y escritura con fsync) fuera del hilo principal; los resultados vuelven con [main]. */
+    private val io: ExecutorService = Executors.newSingleThreadExecutor()
     private var lapSession: LapSession? = null
     private var accelTimer: AccelTimer? = null
     private var lastAccel: AccelRun? = null
@@ -114,6 +118,7 @@ class RecordingService : Service() {
             endMark(FinishLineMark.Idle)
         }
         stopRecording()
+        io.shutdown()   // lo encolado (p. ej. guardar la línea) termina igual
         super.onDestroy()
     }
 
@@ -140,11 +145,19 @@ class RecordingService : Service() {
         ))
         // Searching: ni el primer fix ni un GPS apagado al empezar generan gps_back/gps_lost.
         lastGps = GpsStatus.Searching
-        lapSession = LapSession(
-            // Línea guardada más cercana al primer fix; un tracks.json ilegible es "sin línea".
-            nearest = { lat, lon -> runCatching { trackStore.nearest(lat, lon) }.getOrNull() },
+        lateinit var session: LapSession
+        session = LapSession(
+            // Línea guardada más cercana al primer fix, leída en [io]; un tracks.json ilegible es "sin línea". El
+            // resultado vuelve al hilo principal y sólo si sigue siendo la misma sesión.
+            lookupNearest = { lat, lon, done ->
+                io.execute {
+                    val found = runCatching { trackStore.nearest(lat, lon) }.getOrNull()
+                    main.post { if (lapSession === session) done(found) }
+                }
+            },
             onEvent = { t, e, d -> w.event(t, e, d) },
         )
+        lapSession = session
         accelTimer = AccelTimer()
         lastAccel = null; lastAccelEndNs = null
         lastInsFedNs = Long.MIN_VALUE; lastFixFedNs = Long.MIN_VALUE
