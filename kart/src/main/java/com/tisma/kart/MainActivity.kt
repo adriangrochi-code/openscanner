@@ -1,6 +1,7 @@
 package com.tisma.kart
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -117,6 +118,15 @@ class MainActivity : ComponentActivity() {
         if (live.recording) { screen = Screen.HUD; sawRecording = true }
         if (savedInstanceState == null && missingPermissions().isNotEmpty()) permissions.launch(missingPermissions())
         setContent { KartTheme { KartApp() } }
+    }
+
+    /**
+     * Tocar la notificación con la app ya abierta llega aquí (singleTask): no hay nada que hacer,
+     * la pantalla y la cámara siguen como estaban.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 
     override fun onResume() {

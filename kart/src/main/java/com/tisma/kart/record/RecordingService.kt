@@ -58,8 +58,9 @@ class RecordingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> if (writer == null) startRecording()
-            ACTION_STOP -> { stopRecording(); stopSelf() }
-            else -> stopSelf()   // reinicio del sistema sin intención: no se inventa una sesión
+            // stopSelf(startId): si después llegó otro START, no se lo cancela.
+            ACTION_STOP -> { stopRecording(); stopSelf(startId) }
+            else -> stopSelf(startId)   // reinicio del sistema sin intención: no se inventa una sesión
         }
         return START_NOT_STICKY
     }
@@ -143,7 +144,10 @@ class RecordingService : Service() {
     private fun goForeground() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Grabación", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        // Vuelve a la actividad que ya existe (singleTask + estas banderas): nunca apila una segunda.
+        val openIntent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val open = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, RecordingService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, CHANNEL)
