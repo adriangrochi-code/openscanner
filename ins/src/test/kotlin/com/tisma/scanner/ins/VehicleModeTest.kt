@@ -60,7 +60,9 @@ class VehicleModeTest {
         var checked = false
         KartSim(seed = 7).straight(speed = 25.0, seconds = 8.0).forEach {
             if (it.tNs in gapStart until gapEnd) return@forEach
-            ins.feed(it)
+            // Sin GNSS desde el hueco: si no, el Doppler a 10 Hz devuelve los 25 m/s por sí solo
+            // y la prueba no mediría el tratamiento del hueco.
+            ins.feed(if (it.tNs >= gapStart) it.copy(gnss = null) else it)
             if (!checked && it.tNs >= gapEnd + 1_000_000_000L) {
                 checked = true
                 val v = ins.latest()!!.velocity.norm()
