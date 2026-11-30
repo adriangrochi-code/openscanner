@@ -93,7 +93,7 @@ class RecordingService : Service() {
     private val markFixes = ArrayList<MarkFix>()
     private var markStartNs = 0L
     /** Vence el tiempo de la marca (si los fixes no decidieron antes). */
-    private val finishMark = Runnable { checkMark() }
+    private val finishMark = Runnable { checkMark(timedOut = true) }
 
     private val fast = object : Runnable {
         override fun run() {
@@ -322,10 +322,10 @@ class RecordingService : Service() {
     }
 
     /** Con cada fix y al vencer el tiempo: decide la marca (ver [FinishLines.markDecision]). */
-    private fun checkMark() {
+    private fun checkMark(timedOut: Boolean = false) {
         if (!marking || markSaving) return
         val now = SystemClock.elapsedRealtimeNanos()
-        when (val d = FinishLines.markDecision(markFixes, now - markStartNs)) {
+        when (val d = FinishLines.markDecision(markFixes, now - markStartNs, timedOut)) {
             MarkDecision.Waiting -> return
             MarkDecision.NoGps -> endMark(FinishLineMark.NoGps)
             MarkDecision.Imprecise -> endMark(FinishLineMark.Imprecise)

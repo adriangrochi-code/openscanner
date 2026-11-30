@@ -53,6 +53,19 @@ class FinishLineTest {
         assertEquals(11.0, p.e, 1e-6)
     }
 
+    @Test fun timeoutRunnableForcesADecision() {
+        // El temporizador de 15 s puede disparar una fracción de ms antes (redondeo de postDelayed): con timedOut
+        // la decisión se fuerza igual y la marca nunca queda «Midiendo» para siempre.
+        val early = 15 * sec - 300_000L
+        assertEquals(MarkDecision.Waiting, FinishLines.markDecision(emptyList(), early))
+        assertEquals(MarkDecision.NoGps, FinishLines.markDecision(emptyList(), early, timedOut = true))
+        val bad = listOf(fix(0.0, 0.0, acc = 20.0))
+        assertEquals(MarkDecision.Imprecise, FinishLines.markDecision(bad, 0L, timedOut = true))
+        // Con 5 buenos que casan, gana la línea aunque venza el tiempo.
+        val good = (0 until 5).map { fix(1.0, 1.0) }
+        assertTrue(FinishLines.markDecision(good, early, timedOut = true) is MarkDecision.Done)
+    }
+
     @Test fun markWithoutFixesIsNoGpsAfterTimeout() {
         assertEquals(MarkDecision.Waiting, FinishLines.markDecision(emptyList(), 10 * sec))
         assertEquals(MarkDecision.NoGps, FinishLines.markDecision(emptyList(), 15 * sec))

@@ -35,9 +35,10 @@ object FinishLines {
     /**
      * Marcar la línea parado: con los últimos 5 fixes buenos (precisión ≤ 8 m, quietos) a ≤ 4 m de su promedio,
      * la línea va en ese promedio (sin rumbo). Si no los hay, se espera hasta 15 s desde [elapsedNs] = 0; vencido
-     * el tiempo es [MarkDecision.Imprecise] si llegó algún fix y [MarkDecision.NoGps] si ninguno.
+     * el tiempo es [MarkDecision.Imprecise] si llegó algún fix y [MarkDecision.NoGps] si ninguno. [timedOut] lo da
+     * por vencido aunque [elapsedNs] diga una fracción menos (el temporizador redondea): nunca devuelve Waiting.
      */
-    fun markDecision(fixes: List<MarkFix>, elapsedNs: Long): MarkDecision {
+    fun markDecision(fixes: List<MarkFix>, elapsedNs: Long, timedOut: Boolean = false): MarkDecision {
         val good = fixes.filter { f ->
             f.hAccM != null && f.hAccM <= MARK_MAX_ACC_M && (f.speedMps ?: 0.0) < MARK_STILL_MPS
         }
@@ -50,7 +51,7 @@ object FinishLines {
             if (spread <= MARK_MAX_SPREAD_M) return MarkDecision.Done(FinishLine(lat, lon, null))
         }
         return when {
-            elapsedNs < MARK_TIMEOUT_NS -> MarkDecision.Waiting
+            !timedOut && elapsedNs < MARK_TIMEOUT_NS -> MarkDecision.Waiting
             fixes.isEmpty() -> MarkDecision.NoGps
             else -> MarkDecision.Imprecise
         }

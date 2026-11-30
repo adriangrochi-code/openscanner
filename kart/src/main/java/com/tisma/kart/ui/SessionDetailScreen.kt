@@ -35,6 +35,7 @@ import com.tisma.kart.session.SessionDetail
 import com.tisma.kart.session.SessionSummary
 import com.tisma.kart.session.accelRowText
 import com.tisma.kart.session.readSessionDetail
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -53,7 +54,10 @@ fun SessionDetailScreen(s: SessionSummary, onBack: () -> Unit) {
         // Una sesión dañada (archivo cortado, disco lleno) no tira la app: se avisa y se puede volver.
         withContext(Dispatchers.IO) { runCatching { readSessionDetail(s.dir) } }
             .onSuccess { detail = it }
-            .onFailure { error = "No se pudo leer la sesión: ${it.message ?: it.javaClass.simpleName}" }
+            .onFailure {
+                if (it is CancellationException) throw it   // salir de la pantalla no es un error
+                error = "No se pudo leer la sesión: ${it.message ?: it.javaClass.simpleName}"
+            }
     }
     val d = detail
     LazyColumn(

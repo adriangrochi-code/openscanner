@@ -132,7 +132,7 @@ class AccelTimerTest {
         assertTrue(!r.timer.armed)
     }
 
-        @Test fun staleLaunchCandidateIsDropped() {
+    @Test fun staleLaunchCandidateIsDropped() {
         // Empujón o pendiente parado: > 0,5 m/s² durante 1,5 s sin pasar de 0,3 m/s; luego arranca.
         // La candidata tiene más de 1 s: no se fecha t0 hacia atrás y no hay corrida (hay que volver a pararse).
         val s = Sim(AccelTimer(), stepNs)

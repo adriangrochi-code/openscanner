@@ -304,7 +304,7 @@ class LapTimerTest {
         assertEquals(0, t.state(tNs).lapNumber)
     }
 
-        @Test fun noseHeadingSetsLineHeadingWhileStill() {
+    @Test fun noseHeadingSetsLineHeadingWhileStill() {
         // Rumbo del morro (montaje del INS) parado sobre la línea: la línea lo toma sin moverse.
         val t = LapTimer(northLine(heading = null))
         for (i in 0 until 10) t.onPosition(i * 100_000_000L, P2(0.0, 0.5), 0.0, null, noseHeadingDeg = 2.0)
