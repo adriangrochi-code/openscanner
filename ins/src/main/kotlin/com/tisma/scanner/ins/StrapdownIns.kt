@@ -98,6 +98,11 @@ class StrapdownIns(
     private val history = ArrayDeque<InsState>()
     private val capacity = historyCapacity
 
+    /**
+     * Empieza de cero (actitud, Kalman, historial, origen GNSS y, en vehículo, montaje y rumbo).
+     * En vehículo hay que estar quieto ~1,1 s después (ver [VehicleOptions]): [latest] es null
+     * hasta nivelar (0,5 s) y el montaje necesita otros 0,5 s de reposo.
+     */
     @Synchronized fun reset() {
         filter.reset(gyroBiasPrior); lastGyroT = -1; lastMag = null
         prevAccelT = -1; prevAccel = null; lastAccelT = -1; lastAccel = null; pendingGyro.clear()
@@ -379,6 +384,8 @@ class StrapdownIns(
         winPos = (winPos + 1) % WINDOW; if (winFill < WINDOW) winFill++
         // Vehículo: a velocidad de crucero sin baches el sensor "parece" quieto; sólo se está
         // parado si ni el filtro ni el GNSS (último segundo) dicen que hay movimiento.
+        // Limitación conocida: un kart aparcado sin GNSS cuya velocidad en el filtro derivó a
+        // ≥ zuptMaxSpeed no recibe ZUPT hasta que vuelva el GNSS (pendiente de un plan posterior).
         val vehicleMoving = vehicle != null &&
             (kf.v.norm() >= vehicle.zuptMaxSpeed || tNs - lastFastGnssNs < 1_000_000_000L)
         val still = !vehicleMoving && if (vehicle != null) {
