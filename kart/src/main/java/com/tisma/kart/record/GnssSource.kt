@@ -4,10 +4,12 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.GnssMeasurementRequest
 import android.location.GnssMeasurementsEvent
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -15,6 +17,7 @@ import com.tisma.kart.session.FixRow
 import com.tisma.kart.session.RawRow
 import com.tisma.kart.session.SessionWriter
 import com.tisma.scanner.ins.StrapdownIns
+import java.util.concurrent.Executor
 
 /**
  * GNSS del teléfono en un hilo propio: fixes del proveedor GPS lo más rápido posible
@@ -51,7 +54,16 @@ class GnssSource(private val context: Context, private val writer: SessionWriter
         // (onProviderEnabled lo marca).
         runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0L, 0f, this, t.looper) }
         val h = Handler(t.looper)
-        runCatching { lm.registerGnssMeasurementsCallback({ h.post(it) }, rawCallback) }
+        val executor = Executor { h.post(it) }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 31) {
+                // Seguimiento completo: medidas continuas (sin ciclos de ahorro) para el crudo.
+                val request = GnssMeasurementRequest.Builder().setFullTracking(true).build()
+                lm.registerGnssMeasurementsCallback(request, executor, rawCallback)
+            } else {
+                lm.registerGnssMeasurementsCallback(executor, rawCallback)
+            }
+        }
     }
 
     fun stop() {
