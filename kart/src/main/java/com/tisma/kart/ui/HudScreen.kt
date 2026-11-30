@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,6 +38,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,6 +64,10 @@ val HUD_CAMERA_RADIUS = 16.dp
  * La vista de la cámara no se dibuja aquí: la actividad pone la única [androidx.camera.view.PreviewView] DEBAJO
  * de esta pantalla, en el rectángulo que informa [onPreviewBounds] (así nunca se reenlaza ni se corta el video).
  * Por eso esta pantalla no pinta fondo y el recuadro del centro es transparente. Sin aviso de curva en 0.2.
+ *
+ * Los tamaños del HUD no siguen la escala de letra del sistema (Ajustes > Tamaño de fuente): las columnas tienen
+ * ancho fijo y con letra grande los números se cortaban. Se leen de un vistazo a 80 km/h; la escala se respeta en la
+ * grilla y en las sesiones.
  */
 @Composable
 fun HudScreen(
@@ -70,6 +77,17 @@ fun HudScreen(
     cameraGranted: Boolean,
     onStop: () -> Unit,
     onPreviewBounds: (Rect) -> Unit,
+) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
+        HudRow(model, live, video, cameraGranted, onStop, onPreviewBounds)
+    }
+}
+
+@Composable
+private fun HudRow(
+    model: HudModel, live: LiveState, video: VideoStatus, cameraGranted: Boolean,
+    onStop: () -> Unit, onPreviewBounds: (Rect) -> Unit,
 ) {
     Row(
         Modifier
@@ -234,9 +252,15 @@ private fun RightColumn(model: HudModel, onStop: () -> Unit, modifier: Modifier)
             Modifier.fillMaxWidth().weight(1f), radius = 14.dp, padding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
             spacing = 0.dp,
         ) {
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text(model.speedText, style = numberStyle(80.sp), maxLines = 1, overflow = TextOverflow.Clip)
-                Text("km/h", color = KartColors.Secondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                // 80 sp si cabe; con 3 cifras en una columna angosta, lo que entre (cifra de Barlow Condensed ≈ 0,5 em).
+                val fit = (maxWidth.value / (model.speedText.length.coerceAtLeast(1) * 0.56f)).coerceAtMost(80f)
+                val byHeight = (maxHeight.value - 20f).coerceAtLeast(24f)
+                val size = minOf(fit, byHeight).sp
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Text(model.speedText, style = numberStyle(size), maxLines = 1, overflow = TextOverflow.Clip)
+                    Text("km/h", color = KartColors.Secondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
         KartCard(Modifier.fillMaxWidth(), radius = 14.dp, padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), spacing = 0.dp) {
