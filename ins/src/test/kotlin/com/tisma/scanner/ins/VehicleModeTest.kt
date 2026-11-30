@@ -94,4 +94,12 @@ class VehicleModeTest {
         }
         assertTrue(checked > 1000)
     }
+
+    @Test fun resetAlsoResetsMount() {
+        val ins = StrapdownIns(vehicle = VehicleOptions())
+        KartSim(seed = 2).straight(speed = 10.0, seconds = 1.0).forEach(ins::feed)
+        assertTrue(ins.mount!!.isReady)
+        ins.reset()
+        assertFalse(ins.mount!!.isReady)
+    }
 }

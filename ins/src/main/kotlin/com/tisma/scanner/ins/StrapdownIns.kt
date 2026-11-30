@@ -94,7 +94,7 @@ class StrapdownIns(
     @Synchronized fun reset() {
         filter.reset(gyroBiasPrior); lastGyroT = -1; lastMag = null
         prevAccelT = -1; prevAccel = null; lastAccelT = -1; lastAccel = null; pendingGyro.clear()
-        kf.reset(accelBiasPrior); vo.reset(); gaps = 0; constraintCount = 0
+        kf.reset(accelBiasPrior); vo.reset(); gaps = 0; constraintCount = 0; mount?.reset()
         winPos = 0; winFill = 0; vWinPos = 0; vWinFill = 0; levelSum = Vec3.ZERO; levelCount = 0
         stillCount = 0; stationary = false; history.clear(); lastFastGnssNs = Long.MIN_VALUE / 2
         geo = null; gnssUpdates = 0

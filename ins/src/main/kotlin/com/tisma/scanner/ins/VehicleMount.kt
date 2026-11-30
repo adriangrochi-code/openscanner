@@ -66,6 +66,14 @@ class VehicleMount {
         if (isReady && gnssSpeed > 3.0 && forwardSpeedIns < -1.0) forward = -forward
     }
 
+    /** Olvida el montaje (nueva sesión): se vuelve a aprender desde el próximo reposo. */
+    fun reset() {
+        isReady = false
+        restSum = Vec3.ZERO; restTime = 0.0
+        up = Vec3.ZERO; forward = Vec3.ZERO
+        resetPush(); smoothHorizontal = Vec3.ZERO; smoothYawRate = 0.0
+    }
+
     private fun resetPush() { pushSum = Vec3.ZERO; pushTime = 0.0 }
 
     private companion object {

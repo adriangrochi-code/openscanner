@@ -82,6 +82,21 @@ class VehicleMountTest {
         assertTrue("up ${angleDeg(m.upBody, trueUp())}", angleDeg(m.upBody, trueUp()) < 0.1)
     }
 
+    @Test
+    fun resetForgetsMountAndRelearns() {
+        val m = VehicleMount()
+        KartSim(seed = 3).launch(20.0, 3.0).forEach { m.feed(it) }   // teléfono alineado con el kart
+        assertTrue(m.isReady)
+        m.reset()
+        assertFalse(m.isReady)
+        assertEquals(0.0, m.upBody.norm(), 0.0)
+        assertEquals(0.0, m.forwardBody.norm(), 0.0)
+        KartSim(seed = 8, mount = mount).launch(20.0, 3.0).forEach { m.feed(it) }
+        assertTrue(m.isReady)
+        assertTrue("forward ${angleDeg(m.forwardBody, trueForward())}", angleDeg(m.forwardBody, trueForward()) < 3.0)
+        assertTrue("up ${angleDeg(m.upBody, trueUp())}", angleDeg(m.upBody, trueUp()) < 2.0)
+    }
+
     private companion object {
         // Fin del reposo en el reloj del simulador (arranca en 1 s).
         const val REST_END_NS = 1_000_000_000L + 2_000_000_000L
