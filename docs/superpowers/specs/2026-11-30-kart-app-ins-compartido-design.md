@@ -80,6 +80,25 @@ naranja = pierde (con signo, no sólo color).
 - Aceleración, resumen de sesión y «dónde mejorar»: aceptadas por ahora; el dueño las ajustará
   al probar en pista.
 
+## Hoja de ruta de capacidades (decisión del dueño, 2026-11-30)
+
+Referencia de capacidades: RaceChrono (https://racechrono.com/) — lo que hace, no cómo se ve.
+La app debe llegar a todas esas capacidades, más lo que la distingue:
+
+- **Editor de HUD en el teléfono (diferencia principal):** piezas que se arrastran sobre el
+  video (velocidad número/aguja, delta, tiempo de vuelta y sectores, minimapa, medidor de g,
+  tabla de vueltas, 0-100), con tamaño, color y estilo; plantillas guardables y compartibles;
+  vista previa al mover la línea de tiempo; exportación en el teléfono (HD, codificador del
+  teléfono) y, más adelante, en la nube (largos/4K, de pago).
+- **Un solo editor, dos destinos:** el HUD del video y el HUD en vivo. El HUD en vivo tiene una
+  versión **estándar** (la maqueta aprobada, por defecto) y una **personalizada** armada en el
+  editor; se elige en la grilla.
+- Además: GPS externo por Bluetooth (10-25 Hz), biblioteca de pistas, exportar VBO/CSV/NMEA,
+  control de GoPro y sincronización con cámaras de acción, varias cámaras con imagen en imagen.
+  OBD-II fuera (el kart no tiene).
+- Orden propuesto: 0.1 grabación → vueltas/delta/0-100 → editor de HUD (video + en vivo) →
+  referencia de pista refinada → coaching → GPS externo y exportaciones → cámaras externas.
+
 ## No objetivos (v1)
 
 Exportar video con HUD, suscripción/cuentas/pagos, GoPro o cámara Bluetooth, sensor de velocidad
