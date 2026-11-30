@@ -112,6 +112,55 @@ class GnssHeadingTest {
         }
     }
 
+    /**
+     * GNSS con 150 ms de retraso en el óvalo (curvas a 0,67 rad/s): en las curvas el rumbo GNSS
+     * va ~6° por detrás del real. La corrección continua no debe seguirlo (sólo con giro pequeño y
+     * con una ganancia por tiempo, no por fix): en las rectas el error de rumbo queda < 2°.
+     * La regla anterior (10 % del error en cada fix, siempre) daba más en la salida de cada curva.
+     */
+    @Test fun gnssLatencyDoesNotBendHeadingInCorners() {
+        for (seed in listOf(21, 31)) {
+            val samples = KartSim(seed = seed, vibrationStd = 0.5, gnssLatencyS = 0.15).oval(laps = 4, speed = 20.0).toList()
+            val ins = StrapdownIns(vehicle = VehicleOptions())
+            val after = samples.first().tNs + 30_000_000_000L
+            var maxStraight = 0.0
+            for (s in samples) {
+                ins.feed(s)
+                if (s.tNs >= after && s.trueYawRate == 0.0)
+                    maxStraight = maxOf(maxStraight, abs(headingErrorDeg(ins.filter.q, s.trueOrientation)))
+            }
+            println("GNSS con 150 ms de retraso, semilla $seed: error de rumbo máximo en las rectas $maxStraight°")
+            assertTrue(ins.headingAligned)
+            assertTrue("semilla $seed: error de rumbo en las rectas $maxStraight°", maxStraight < 2.0)
+        }
+    }
+
+    /**
+     * La corrección continua del rumbo va por tiempo, no por fix: un error de 5° metido en recta ya
+     * alineado baja a ~5°·e⁻¹ ≈ 1,8° en τ = 7 s, con el GNSS a 10 Hz o a 1 Hz. La regla anterior
+     * (10 % por fix) lo dejaba en 0,08° a 10 Hz y en 2,5° a 1 Hz.
+     */
+    @Test fun headingCorrectionIsTimeBasedNotPerFix() {
+        fun remaining(everyNthFix: Int): Double {
+            val samples = KartSim(seed = 41, vibrationStd = 0.5).straight(speed = 20.0, seconds = 30.0).toList()
+            val ins = StrapdownIns(vehicle = VehicleOptions())
+            val inject = samples.first().tNs + 15_000_000_000L
+            val tau = (VehicleOptions().gnssHeadingTauS * 1e9).toLong()
+            var injected = false
+            var fixes = 0
+            for (s in samples) {
+                ins.feed(if (s.gnss != null && fixes++ % everyNthFix != 0) s.copy(gnss = null) else s)
+                if (!injected && s.tNs >= inject) { assertTrue(ins.headingAligned); ins.filter.rotateYaw(Math.toRadians(5.0)); injected = true }
+                if (s.tNs >= inject + tau) return headingErrorDeg(ins.filter.q, s.trueOrientation)
+            }
+            error("la simulación es corta")
+        }
+        val at10 = remaining(1); val at1 = remaining(10)
+        println("Error de rumbo de 5° tras τ: con GNSS a 10 Hz $at10°, a 1 Hz $at1°")
+        for (e in listOf(at10, at1)) assertTrue("queda $e° (esperado ~1,8°)", e in 1.2..2.5)
+        assertTrue("10 Hz $at10°, 1 Hz $at1°", abs(at10 - at1) < 0.5)
+    }
+
     @Test fun ignoresBearingWhenSlow() {
         // Arranque corto (el montaje queda listo) y luego 10 s parado. El GNSS dice 0,3 m/s con
         // un rumbo aleatorio en cada fix: no debe girar el filtro.

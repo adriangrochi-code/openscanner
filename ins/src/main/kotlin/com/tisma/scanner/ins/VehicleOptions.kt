@@ -21,4 +21,10 @@ data class VehicleOptions(
     val gnssHeading: Boolean = true,
     /** Velocidad mínima (m/s) para fiarse del rumbo GNSS (Task 5). */
     val gnssHeadingMinSpeed: Double = 5.0,
+    /**
+     * Constante de tiempo (s) de la corrección continua del rumbo con el GNSS, ya alineado. Lenta
+     * frente a una curva (unos segundos) para promediar ruido y derrape; rápida frente a la deriva
+     * del giróscopo (~0,3 °/min). Por tiempo, no por fix: igual a 1, 5 o 10 Hz.
+     */
+    val gnssHeadingTauS: Double = 7.0,
 )

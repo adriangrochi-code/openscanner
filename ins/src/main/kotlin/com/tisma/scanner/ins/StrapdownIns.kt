@@ -83,6 +83,10 @@ class StrapdownIns(
     /** Vehículo: el rumbo ya se alineó con el del GNSS (primer fix rápido con el montaje listo). */
     var headingAligned = false
         private set
+    /** Vehículo: giro alrededor de la vertical (rad/s), filtrado (τ = [YAW_RATE_SMOOTH_S]). */
+    private var yawRate = 0.0
+    /** Instante (reloj de los sensores) del último fix que pasó el filtro del rumbo GNSS. */
+    private var lastHeadingFixNs = Long.MIN_VALUE
 
     /** Varianza (m²) de la posición INS, la que estima el Kalman. */
     val positionVariance get() = synchronized(this) { kf.positionVariance }
@@ -100,7 +104,7 @@ class StrapdownIns(
         kf.reset(accelBiasPrior); vo.reset(); gaps = 0; constraintCount = 0; mount?.reset()
         winPos = 0; winFill = 0; vWinPos = 0; vWinFill = 0; levelSum = Vec3.ZERO; levelCount = 0
         stillCount = 0; stationary = false; history.clear(); lastFastGnssNs = Long.MIN_VALUE / 2
-        geo = null; gnssUpdates = 0; headingAligned = false
+        geo = null; gnssUpdates = 0; headingAligned = false; yawRate = 0.0; lastHeadingFixNs = Long.MIN_VALUE
     }
 
     /**
@@ -167,8 +171,11 @@ class StrapdownIns(
      * Rumbo con el GNSS (vehículo, sin brújula): el rumbo GNSS es la dirección de avance, y la del
      * INS es la horizontal de "adelante" del montaje. El primer fix rápido alinea de golpe (y gira
      * también la posición, la velocidad y su covarianza en el Kalman, el origen ENU y el historial
-     * al nuevo marco); después se corrige un 10 % del error en cada fix, así el derrape en las
-     * curvas se promedia. Devuelve true sólo en el fix que alinea de golpe.
+     * al nuevo marco); después se corrige poco a poco, con una constante de tiempo
+     * ([VehicleOptions.gnssHeadingTauS]) que no depende de la frecuencia de los fixes.
+     * Sólo con el vehículo casi recto (|giro| < [GNSS_HEADING_MAX_YAW_RATE]): en curva el rumbo
+     * GNSS no es el de adelante (derrape) y va retrasado (latencia × giro: 150 ms a 0,67 rad/s
+     * son ~6°). Devuelve true sólo en el fix que alinea de golpe.
      */
     private fun gnssHeading(vehicle: VehicleOptions, mount: VehicleMount, horizAccM: Double,
                             speedMps: Double?, bearingDeg: Double?): Boolean {
@@ -178,6 +185,9 @@ class StrapdownIns(
         val gnssDir = enuToIns(kotlin.math.sin(b), kotlin.math.cos(b), 0.0)
         val fwd = filter.q.rotate(mount.forwardBody)
         if (kotlin.math.hypot(fwd.x, fwd.y) < 1e-6) return false
+        val dtFix = if (lastHeadingFixNs == Long.MIN_VALUE) 0.0 else (lastAccelT - lastHeadingFixNs) * 1e-9
+        lastHeadingFixNs = lastAccelT
+        if (abs(yawRate) >= GNSS_HEADING_MAX_YAW_RATE) return false
         // Ángulo (−π, π] que lleva la horizontal de adelante a la dirección GNSS.
         val err = kotlin.math.atan2(fwd.x * gnssDir.y - fwd.y * gnssDir.x, fwd.x * gnssDir.x + fwd.y * gnssDir.y)
         if (!headingAligned) {
@@ -189,7 +199,8 @@ class StrapdownIns(
             headingAligned = true
             return true
         }
-        filter.rotateYaw(GNSS_HEADING_GAIN * err)
+        // Ganancia por tiempo: cada fix pesa lo que dura (como mucho 1 s, por si hubo un corte).
+        filter.rotateYaw(err * (dtFix.coerceIn(0.0, 1.0) / vehicle.gnssHeadingTauS).coerceAtMost(1.0))
         return false
     }
 
@@ -411,6 +422,8 @@ class StrapdownIns(
             val gravityUp = filter.q.conj().rotate(Vec3(0.0, 0.0, 1.0))
             mount.onSample(aCorr, w - filter.gyroBias, stationary, dt, gravityUp)
             mount.refineUp(gravityUp, dt)
+            val yawRateNow = filter.q.rotate(w - filter.gyroBias).z
+            yawRate += (yawRateNow - yawRate) * (dt / YAW_RATE_SMOOTH_S).coerceAtMost(1.0)
             applyVehicleConstraint(vehicle, mount)
         }
         push(InsState(tNs, filter.q, kf.p, kf.v, stationary))
@@ -494,8 +507,10 @@ class StrapdownIns(
         const val ZUPT_SIGMA = 0.01
         /** Por encima de esta incertidumbre horizontal (interior, multitrayecto) no se usa la velocidad GNSS. */
         const val GNSS_MAX_ACC_FOR_VELOCITY = 25.0
-        /** Fracción del error de rumbo GNSS que se corrige en cada fix, ya alineado. */
-        const val GNSS_HEADING_GAIN = 0.1
+        /** Vehículo: sólo se corrige el rumbo con el GNSS con un giro menor que éste (rad/s). */
+        const val GNSS_HEADING_MAX_YAW_RATE = 0.1
+        /** Filtro del giro del vehículo (s): la vibración no lo dispara y sigue la salida de la curva. */
+        const val YAW_RATE_SMOOTH_S = 0.2
         /** Incertidumbre de velocidad GNSS si el móvil no la informa (m/s). */
         const val DEFAULT_SPEED_ACC = 0.3
         /** Más tiempo que esto sin giróscopo = hueco: no se integra (s). */
