@@ -44,8 +44,8 @@ internal object MetaJson {
         append('"')
     }
 
-    /** Números como cadena (para no perder precisión de Long), cadenas y listas. */
-    private class Parser(val t: String) {
+    /** Números (y null) como cadena, para no perder precisión de Long; cadenas, listas y objetos. También lo usa `laps.TrackStore`. */
+    internal class Parser(val t: String) {
         var i = 0
         fun parseObject(): Map<String, Any> {
             val m = HashMap<String, Any>()
@@ -60,6 +60,7 @@ internal object MetaJson {
         }
         fun value(): Any = when (peek()) {
             '"' -> string()
+            '{' -> parseObject()
             '[' -> {
                 i++; val l = ArrayList<Any>(); ws()
                 if (peek() == ']') { i++ } else while (true) {
