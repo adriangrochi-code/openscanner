@@ -337,8 +337,11 @@ class StrapdownIns(
             kf.predict(filter.q, accel, dt, vehicle?.maxSpeed ?: MAX_SPEED)
         }
         if (vehicle != null && mount != null) {
-            // Arriba desde la gravedad del filtro, no desde el acelerómetro (su sesgo lo inclinaría).
-            mount.onSample(aCorr, w - filter.gyroBias, stationary, dt, filter.q.conj().rotate(Vec3(0.0, 0.0, 1.0)))
+            // Arriba desde la gravedad del filtro, no desde el acelerómetro (su sesgo lo inclinaría),
+            // y refinado después, cuando el Kalman ya estimó el sesgo y la actitud se corrigió.
+            val gravityUp = filter.q.conj().rotate(Vec3(0.0, 0.0, 1.0))
+            mount.onSample(aCorr, w - filter.gyroBias, stationary, dt, gravityUp)
+            mount.refineUp(gravityUp, dt)
             applyVehicleConstraint(vehicle, mount)
         }
         push(InsState(tNs, filter.q, kf.p, kf.v, stationary))

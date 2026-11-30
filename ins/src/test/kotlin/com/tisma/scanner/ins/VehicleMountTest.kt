@@ -97,6 +97,22 @@ class VehicleMountTest {
         assertTrue("up ${angleDeg(m.upBody, trueUp())}", angleDeg(m.upBody, trueUp()) < 2.0)
     }
 
+    @Test
+    fun refineUpFollowsGravitySlowly() {
+        val m = VehicleMount()
+        KartSim(seed = 3, mount = mount).launch(20.0, 3.0).forEach { m.feed(it) }
+        assertTrue(m.isReady)
+        // La gravedad del filtro dice que arriba está 1° girado (alrededor de adelante).
+        val target = Quat.fromRotationVector(m.forwardBody * Math.toRadians(1.0)).rotate(m.upBody)
+        val dt = 1.0 / KartSim.RATE
+        repeat(KartSim.RATE) { m.refineUp(target, dt) }                  // 1 s: apenas se mueve
+        assertTrue("tras 1 s ${angleDeg(m.upBody, target)}", angleDeg(m.upBody, target) > 0.8)
+        repeat(60 * KartSim.RATE) { m.refineUp(target, dt) }             // 1 min: la alcanza
+        assertTrue("tras 1 min ${angleDeg(m.upBody, target)}", angleDeg(m.upBody, target) < 0.01)
+        assertEquals(0.0, m.forwardBody dot m.upBody, 1e-9)
+        assertEquals(1.0, m.forwardBody.norm(), 1e-9)
+    }
+
     private companion object {
         // Fin del reposo en el reloj del simulador (arranca en 1 s).
         const val REST_END_NS = 1_000_000_000L + 2_000_000_000L

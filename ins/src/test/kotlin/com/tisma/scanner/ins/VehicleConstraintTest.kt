@@ -4,22 +4,52 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VehicleConstraintTest {
-    /** Error final de posición (m) en el óvalo con el GNSS cortado los últimos 20 s. */
-    private fun outageError(options: VehicleOptions): Double {
-        val samples = KartSim(seed = 11, vibrationStd = 1.5, accelBias = Vec3(0.05, -0.04, 0.03))
+    private val noConstraint = VehicleOptions(
+        lateralSigma = Double.POSITIVE_INFINITY, verticalSigma = Double.POSITIVE_INFINITY)
+
+    /**
+     * Óvalo con el GNSS cortado los últimos 20 s. Devuelve el error final de posición (m) y la
+     * deriva durante el corte: cuánto cambió el error desde que se cortó el GNSS (m).
+     */
+    private fun outage(options: VehicleOptions, vibration: Double = 1.5, seed: Int = 11): Pair<Double, Double> {
+        val samples = KartSim(seed = seed, vibrationStd = vibration, accelBias = Vec3(0.05, -0.04, 0.03))
             .oval(laps = 4, speed = 20.0).toList()
         val cut = samples.last().tNs - 20_000_000_000L
         val ins = StrapdownIns(vehicle = options)
-        samples.forEach { ins.feed(if (it.tNs >= cut) it.copy(gnss = null) else it) }
-        return (ins.latest()!!.position - samples.last().truePos).norm()
+        var errAtCut: Vec3? = null
+        samples.forEach {
+            ins.feed(if (it.tNs >= cut) it.copy(gnss = null) else it)
+            if (errAtCut == null && it.tNs >= cut) errAtCut = ins.latest()!!.position - it.truePos
+        }
+        val err = ins.latest()!!.position - samples.last().truePos
+        return err.norm() to (err - errAtCut!!).norm()
     }
+
+    private fun outageError(options: VehicleOptions) = outage(options).first
 
     @Test fun outageDriftSmallerWithConstraint() {
         val with = outageError(VehicleOptions(lateralSigma = 0.5))
-        val without = outageError(VehicleOptions(
-            lateralSigma = Double.POSITIVE_INFINITY, verticalSigma = Double.POSITIVE_INFINITY))
+        val without = outageError(noConstraint)
         println("Error final tras 20 s sin GNSS: con restricción $with m, sin ella $without m")
         assertTrue("con restricción $with m (sin ella $without m)", with < 20.0)
         assertTrue("con restricción $with m, sin ella $without m", with < without / 3.0)
+    }
+
+    /**
+     * Con poca vibración la deriva sin restricción ya es pequeña: la restricción no debe empeorarla
+     * (antes, un "arriba" inclinado por el sesgo empujaba la altura unos 5 m). Se compara la deriva
+     * DURANTE el corte: el error al cortar es ruido del GNSS (σ 2 m) y no depende de la restricción.
+     */
+    @Test fun constraintDoesNotHurtWithLowVibration() {
+        for (seed in listOf(11, 12)) {
+            val (withErr, withDrift) = outage(VehicleOptions(), vibration = 0.05, seed = seed)
+            val (withoutErr, withoutDrift) = outage(noConstraint, vibration = 0.05, seed = seed)
+            println("Vibración 0,05, semilla $seed: con restricción $withErr m (deriva $withDrift m), " +
+                "sin ella $withoutErr m (deriva $withoutDrift m)")
+            assertTrue("semilla $seed: deriva con restricción $withDrift m, sin ella $withoutDrift m",
+                withDrift <= withoutDrift + 0.5)
+            if (seed == 11) assertTrue("semilla 11: con restricción $withErr m, sin ella $withoutErr m",
+                withErr <= withoutErr + 0.5)
+        }
     }
 }

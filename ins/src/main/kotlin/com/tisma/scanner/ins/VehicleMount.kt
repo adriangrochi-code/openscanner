@@ -61,6 +61,18 @@ class VehicleMount {
         }
     }
 
+    /**
+     * Ya listo: arriba sigue despacio (τ = `tauS`) a la gravedad del filtro de actitud (marco del
+     * teléfono). Al nivelar en reposo el filtro aún no conoce el sesgo del acelerómetro y arriba
+     * queda inclinado ~sesgo/g; cuando el Kalman lo estima, la actitud se corrige y arriba la sigue.
+     * Adelante se re-ortogonaliza.
+     */
+    fun refineUp(upEstimate: Vec3, dt: Double, tauS: Double = UP_REFINE_S) {
+        if (!isReady) return
+        up = (up + (upEstimate - up) * (dt / tauS).coerceAtMost(1.0)).normalized()
+        forward = (forward - up * (forward dot up)).normalized()
+    }
+
     /** Si el INS dice que va hacia atrás mientras el GNSS dice que corre, invierte adelante/izquierda. */
     fun onGnssForwardCheck(forwardSpeedIns: Double, gnssSpeed: Double) {
         if (isReady && gnssSpeed > 3.0 && forwardSpeedIns < -1.0) forward = -forward
@@ -82,5 +94,7 @@ class VehicleMount {
         const val MIN_PUSH_ACCEL = 1.5
         const val MAX_YAW_RATE = 0.1
         const val SMOOTH_S = 0.1
+        /** Más lento que una cuesta corta, más rápido que la convergencia del sesgo (~1 min). */
+        const val UP_REFINE_S = 10.0
     }
 }
