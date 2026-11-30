@@ -56,6 +56,8 @@ fun GridScreen(
     mounted: Boolean,
     onMountedChange: (Boolean) -> Unit,
     onStart: () -> Unit,
+    /** false mientras se arma un zip para compartir. */
+    startEnabled: Boolean,
     onSessions: () -> Unit,
     onPreviewBounds: (Rect) -> Unit,
 ) {
@@ -105,11 +107,15 @@ fun GridScreen(
                     .fillMaxWidth()
                     .height(64.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(KartColors.Gain)
-                    .clickable(onClick = onStart),
+                    .background(if (startEnabled) KartColors.Gain else KartColors.Border)
+                    .clickable(enabled = startEnabled, onClick = onStart),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("EMPEZAR A GRABAR", style = numberStyle(28.sp, color = KartColors.Background), letterSpacing = 1.7.sp)
+                Text(
+                    if (startEnabled) "EMPEZAR A GRABAR" else "PREPARANDO ZIP…",
+                    style = numberStyle(28.sp, color = if (startEnabled) KartColors.Background else KartColors.Secondary),
+                    letterSpacing = 1.7.sp,
+                )
             }
             Box(
                 Modifier

@@ -34,6 +34,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tisma.kart.camera.VideoStatus
 import com.tisma.kart.hud.GpsChip
 import com.tisma.kart.hud.HudModel
 import com.tisma.kart.hud.gpsChipText
@@ -46,7 +47,7 @@ import kotlinx.coroutines.launch
  * Sin imagen de la cámara mientras se maneja: sólo el punto REC y el tiempo de sesión.
  */
 @Composable
-fun HudScreen(model: HudModel, live: LiveState, videoText: String, onStop: () -> Unit) {
+fun HudScreen(model: HudModel, live: LiveState, video: VideoStatus, onStop: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
@@ -62,7 +63,7 @@ fun HudScreen(model: HudModel, live: LiveState, videoText: String, onStop: () ->
                     SectionLabel("TIEMPO DE SESIÓN", size = 12.sp)
                     Text(model.elapsedText, style = numberStyle(46.sp), maxLines = 1)
                 }
-                StatusCard(live, videoText, Modifier.weight(1f).fillMaxWidth())
+                StatusCard(live, video, Modifier.weight(1f).fillMaxWidth())
             }
             CenterPanel(model, Modifier.weight(1f).fillMaxHeight())
             HoldToStopButton(onStop, Modifier.width(210.dp).fillMaxHeight())
@@ -117,14 +118,14 @@ private fun CenterPanel(model: HudModel, modifier: Modifier) {
 
 /** Estado de la grabación: nivelado, rumbo, video, sensores que faltan, disco. */
 @Composable
-private fun StatusCard(live: LiveState, videoText: String, modifier: Modifier) {
+private fun StatusCard(live: LiveState, video: VideoStatus, modifier: Modifier) {
     KartCard(modifier, radius = 14.dp, padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp), spacing = 6.dp) {
         SectionLabel("ESTADO", size = 12.sp)
         StatusLine(if (live.stillReady) "Sensores listos" else "Quieto: midiendo", if (live.stillReady) KartColors.Gain else KartColors.Info)
         if (!live.stillReady) StillProgress(live, Modifier.fillMaxWidth())
         StatusLine(if (live.headingAligned) "Rumbo con GPS" else "Rumbo: falta GPS en marcha",
             if (live.headingAligned) KartColors.Gain else KartColors.Secondary)
-        StatusLine(videoText, if (videoText.startsWith("Video")) KartColors.Gain else KartColors.Estimated)
+        StatusLine(video.text, if (video.ok) KartColors.Gain else KartColors.Estimated)
         if (live.missingSensors.isNotEmpty()) StatusLine("Falta: " + live.missingSensors.joinToString(), KartColors.Estimated)
         if (live.diskFull) StatusLine("Almacenamiento lleno", KartColors.Loss)
     }

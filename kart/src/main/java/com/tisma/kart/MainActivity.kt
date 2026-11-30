@@ -56,6 +56,15 @@ import com.tisma.kart.ui.HudScreen
 import com.tisma.kart.ui.KartColors
 import com.tisma.kart.ui.KartTheme
 import com.tisma.kart.ui.SessionsScreen
+import com.tisma.kart.camera.VideoStartInputs
+import com.tisma.kart.camera.shouldStartVideo
+import com.tisma.kart.camera.videoStatus
+import com.tisma.kart.session.SessionSummary
+import com.tisma.kart.ui.shareSession
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 
 /** Pantallas de 0.1: grilla → HUD → grilla; sesiones desde la grilla. */
@@ -76,10 +85,13 @@ class MainActivity : ComponentActivity() {
     private var locationGranted by mutableStateOf(false)
     private var cameraBound = false
 
-    /** Sesión (carpeta) para la que este grabador ya arrancó video; null = ninguna. */
-    private var videoSession: String? = null
-    /** Video pedido y aún sin `video_stop`. */
-    private var videoOpen = false
+    /** Sesión (carpeta) para la que este grabador ya arrancó video con éxito; null = ninguna. */
+    private var videoSession by mutableStateOf<String?>(null)
+    /** Sube cuando start() no pudo arrancar: vuelve a evaluar el arranque un poco después. */
+    private var videoRetry by mutableStateOf(0)
+    /** Sesión cuyo zip se está armando para compartir (EMPEZAR queda desactivado mientras tanto). */
+    private var sharingName by mutableStateOf<String?>(null)
+    private var shareError by mutableStateOf<String?>(null)
     /** Se vio `recording = true` desde que se entró al HUD (antes de eso no se vuelve a la grilla). */
     private var sawRecording = false
     /** Parada del servicio pendiente hasta que el video cierre (para que `video_stop` quede en events.csv). */
@@ -110,6 +122,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissions()   // pudo cambiar en Ajustes
+        // Si el enlace de la cámara falló, se reintenta al volver (no hay video en curso que cortar).
+        if (cameraGranted && cameraBound && recorder.bindFailed.value) recorder.bind(previewView)
+        videoRetry = 0   // al volver se puede volver a intentar el video
     }
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
@@ -139,17 +154,19 @@ class MainActivity : ComponentActivity() {
 
     private fun startRecording() {
         // Aún cerrando la sesión anterior (esperando el video): el servicio ignoraría el START.
-        if (screen == Screen.HUD || pendingServiceStop != null) return
+        if (screen == Screen.HUD || pendingServiceStop != null || sharingName != null) return
         sawRecording = LiveStateBus.state.value.recording
+        videoRetry = 0
         RecordingService.start(this)
-        screen = Screen.HUD   // el video arranca desde el HUD, ya en horizontal (ver VideoAutoStart)
+        screen = Screen.HUD   // el video arranca desde el HUD, ya en horizontal (ver maybeStartVideo)
     }
 
     /** «PARAR»: primero el video (su `video_stop` va a events.csv), luego el servicio. */
     private fun stopRecording() {
         screen = Screen.GRID
+        val videoActive = recorder.recordingActive.value
         recorder.stop()
-        if (!videoOpen) { stopService(); return }
+        if (!videoActive) { stopService(); return }   // sin video en curso no hay video_stop que esperar
         val r = Runnable { stopService() }
         pendingServiceStop = r
         main.postDelayed(r, VIDEO_STOP_WAIT_MS)   // por si el Finalize no llega
@@ -158,17 +175,13 @@ class MainActivity : ComponentActivity() {
     private fun stopService() {
         pendingServiceStop?.let { main.removeCallbacks(it) }
         pendingServiceStop = null
-        videoOpen = false
         RecordingService.stop(this)
     }
 
-    /** Envuelve el sumidero de la sesión para saber cuándo el video abre y cierra. */
+    /** Envuelve el sumidero de la sesión: al cerrar el video, sigue la parada pendiente del servicio. */
     private fun trackingSink(sink: (Long, String, String) -> Unit): (Long, String, String) -> Unit = { t, e, d ->
         sink(t, e, d)
-        if (e == "video_stop") {
-            videoOpen = false
-            if (pendingServiceStop != null) stopService()
-        }
+        if (e == "video_stop" && pendingServiceStop != null) stopService()
     }
 
     /**
@@ -176,15 +189,35 @@ class MainActivity : ComponentActivity() {
      * pantalla ya en horizontal. Si un corte (actividad en segundo plano) lo interrumpió, al volver
      * sigue en `video-N.mp4` sin pisar el anterior.
      */
-    private fun maybeStartVideo(sessionDir: String?, quality: String, interrupted: Boolean) {
-        val dir = sessionDir ?: return
-        if (quality.isEmpty() || !cameraGranted) return
-        if (videoSession == dir && !interrupted) return
-        val sink = RecordingService.eventSinkForActiveSession() ?: return
-        videoSession = dir
-        videoOpen = true
+    private suspend fun maybeStartVideo(inputs: VideoStartInputs) {
+        if (!shouldStartVideo(inputs) || videoRetry >= VIDEO_MAX_RETRIES) return
+        val dir = inputs.sessionDir ?: return
+        val sink = RecordingService.eventSinkForActiveSession()
         recorder.setTargetRotation(display?.rotation ?: Surface.ROTATION_90)
-        recorder.start(nextVideoFile(File(dir)), trackingSink(sink))
+        if (sink != null && recorder.start(nextVideoFile(File(dir)), trackingSink(sink))) {
+            videoSession = dir   // sólo con éxito: si no, se reintenta
+            videoRetry = 0
+        } else {
+            delay(VIDEO_RETRY_MS)
+            videoRetry++
+        }
+    }
+
+    /** «Compartir»: el zip se arma en el alcance de la actividad (sigue aunque se cambie de pantalla). */
+    private fun share(s: SessionSummary) {
+        if (sharingName != null) return
+        sharingName = s.name; shareError = null
+        lifecycleScope.launch {
+            try {
+                shareSession(this@MainActivity, s)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                shareError = e.message ?: "No se pudo preparar el zip."
+            } finally {
+                sharingName = null
+            }
+        }
     }
 
     @Composable
@@ -192,6 +225,7 @@ class MainActivity : ComponentActivity() {
         val live by LiveStateBus.state.collectAsStateWithLifecycle()
         val quality by recorder.quality.collectAsState()
         val interrupted by recorder.wasInterrupted.collectAsState()
+        val videoActive by recorder.recordingActive.collectAsState()
         val lifecycleState by lifecycle.currentStateAsState()
         val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
         val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -212,12 +246,14 @@ class MainActivity : ComponentActivity() {
                 else show(WindowInsetsCompat.Type.systemBars())
             }
         }
-        // VideoAutoStart
-        LaunchedEffect(screen, live.recording, live.sessionDir, quality, interrupted, resumed, landscape, cameraGranted) {
-            if (screen == Screen.HUD && live.recording && resumed && landscape) {
-                maybeStartVideo(live.sessionDir, quality, interrupted)
-            }
-        }
+        // Arranque y reanudación del video: se reevalúa con cada cambio (p. ej. al llegar el Finalize
+        // de la sesión anterior, parada desde la notificación) y tras un start() fallido (videoRetry).
+        val startInputs = VideoStartInputs(
+            onHud = screen == Screen.HUD, recording = live.recording, sessionDir = live.sessionDir,
+            cameraReady = cameraGranted && quality.isNotEmpty(), videoActive = videoActive,
+            interrupted = interrupted, videoSession = videoSession, resumed = resumed, landscape = landscape,
+        )
+        LaunchedEffect(startInputs, videoRetry) { maybeStartVideo(startInputs) }
         // Parada desde fuera (notificación «Detener», disco lleno): volver a la grilla.
         LaunchedEffect(live.recording) {
             if (live.recording) sawRecording = true
@@ -261,6 +297,7 @@ class MainActivity : ComponentActivity() {
                     mounted = mounted,
                     onMountedChange = { mounted = it },
                     onStart = ::onStartPressed,
+                    startEnabled = sharingName == null,
                     onSessions = { screen = Screen.SESSIONS },
                     onPreviewBounds = { previewBounds = it },
                 )
@@ -270,16 +307,15 @@ class MainActivity : ComponentActivity() {
                     HudScreen(
                         model = hudModelOf(hudLive),
                         live = hudLive,
-                        videoText = when {
-                            !cameraGranted -> "Sin video (sin permiso)"
-                            quality.isEmpty() -> "Sin video (cámara no lista)"
-                            else -> "Video $quality"
-                        },
+                        video = videoStatus(cameraGranted, quality, videoActive, interrupted),
                         onStop = ::stopRecording,
                     )
                 }
                 Screen.SESSIONS -> SessionsScreen(
                     activeSessionDir = live.sessionDir.takeIf { live.recording },
+                    sharingName = sharingName,
+                    shareError = shareError,
+                    onShare = ::share,
                     onBack = { screen = Screen.GRID },
                 )
             }
@@ -294,5 +330,8 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val VIDEO_STOP_WAIT_MS = 2000L
+        const val VIDEO_RETRY_MS = 500L
+        /** Tope de reintentos seguidos (10 s): un fallo duro no llena events.csv de video_stop. */
+        const val VIDEO_MAX_RETRIES = 20
     }
 }

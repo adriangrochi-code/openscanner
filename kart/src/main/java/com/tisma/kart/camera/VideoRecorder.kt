@@ -62,6 +62,14 @@ class VideoRecorder(private val context: Context, private val lifecycleOwner: Li
     /** true si la última grabación se cortó sin pedirlo (la UI debe reiniciar al volver); se limpia en start. */
     val wasInterrupted: StateFlow<Boolean> = _wasInterrupted
 
+    private val _recordingActive = MutableStateFlow(false)
+    /** true desde el `Start` de CameraX hasta su `Finalize` (o un fallo al empezar): hay video grabándose. */
+    val recordingActive: StateFlow<Boolean> = _recordingActive
+
+    private val _bindFailed = MutableStateFlow(false)
+    /** true si el último [bind] falló (sin cámara): se puede reintentar. */
+    val bindFailed: StateFlow<Boolean> = _bindFailed
+
     /** Enlaza vista previa y captura de video a la cámara trasera. Llamar en el hilo principal. */
     fun bind(previewView: PreviewView) {
         val future = ProcessCameraProvider.getInstance(context)
@@ -89,40 +97,49 @@ class VideoRecorder(private val context: Context, private val lifecycleOwner: Li
                 provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
                 videoCapture = capture
                 _quality.value = qualityLabel(if (quality == Quality.FHD) 1080 else 720, fps)
-            }.onFailure { _quality.value = "" }
-          }.onFailure { _quality.value = "" }   // fallo del proveedor: sin cámara, pero sin tumbar la app
+                _bindFailed.value = false
+            }.onFailure { _quality.value = ""; _bindFailed.value = true }
+          }.onFailure { _quality.value = ""; _bindFailed.value = true }   // fallo del proveedor: sin cámara, sin tumbar la app
         }, ContextCompat.getMainExecutor(context))
     }
 
     /**
      * Empieza a grabar en [file] (sin audio). [onEvent] recibe `video_start` al arrancar de verdad
      * y `video_stop` al finalizar (detalle = error si lo hay), con `elapsedRealtimeNanos`.
+     * Devuelve false si no empezó: cámara sin enlazar, otra grabación aún sin cerrar (su Finalize
+     * no llegó) o fallo al preparar. Quien llama debe reintentar más tarde.
      */
     @SuppressLint("MissingPermission")   // no se habilita audio: no hace falta RECORD_AUDIO
-    fun start(file: File, onEvent: (tNs: Long, event: String, detail: String) -> Unit) {
-        val capture = videoCapture ?: return
-        if (recording != null) return
+    fun start(file: File, onEvent: (tNs: Long, event: String, detail: String) -> Unit): Boolean {
+        val capture = videoCapture ?: return false
+        if (recording != null) return false
         stopRequested = false; stopReason = null; _wasInterrupted.value = false
-        runCatching {
+        return runCatching {
             file.parentFile?.mkdirs()
             recording = capture.output
                 .prepareRecording(context, FileOutputOptions.Builder(file).build())
                 .start(ContextCompat.getMainExecutor(context)) { ev ->
                     when (ev) {
-                        is VideoRecordEvent.Start ->
+                        is VideoRecordEvent.Start -> {
+                            _recordingActive.value = true
                             onEvent(SystemClock.elapsedRealtimeNanos(), "video_start", "")
+                        }
                         is VideoRecordEvent.Finalize -> {
                             val detail = stopDetail(stopRequested, stopReason, ev.hasError(), ev.error)
                             if (wasInterruptedCut(stopRequested, stopReason)) _wasInterrupted.value = true
-                            onEvent(SystemClock.elapsedRealtimeNanos(), "video_stop", detail)
                             recording = null
+                            _recordingActive.value = false
+                            onEvent(SystemClock.elapsedRealtimeNanos(), "video_stop", detail)
                         }
                         else -> {}
                     }
                 }
-        }.onFailure {
+            true
+        }.getOrElse {
             recording = null
+            _recordingActive.value = false
             onEvent(SystemClock.elapsedRealtimeNanos(), "video_stop", "no se pudo iniciar: ${it.message}")
+            false
         }
     }
 

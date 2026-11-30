@@ -87,3 +87,13 @@ fun zipDir(dir: File, out: File) {
     out.delete()
     if (!tmp.renameTo(out)) error("No se pudo crear ${out.name}")
 }
+
+/** Margen libre que se deja además del zip. */
+private const val ZIP_MARGIN_BYTES = 50L * 1024 * 1024
+
+/** Mensaje si no entra el zip de una sesión de [sessionBytes] en [usableBytes] libres; null si entra. */
+fun zipSpaceError(sessionBytes: Long, usableBytes: Long): String? {
+    val need = sessionBytes + ZIP_MARGIN_BYTES
+    return if (usableBytes >= need) null
+    else "No hay espacio para armar el zip: hacen falta ${sizeText(need)} y quedan ${sizeText(usableBytes)} libres."
+}

@@ -26,7 +26,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,9 +40,8 @@ import com.tisma.kart.session.durationText
 import com.tisma.kart.session.listSessions
 import com.tisma.kart.session.sizeText
 import com.tisma.kart.session.zipDir
-import kotlinx.coroutines.CancellationException
+import com.tisma.kart.session.zipSpaceError
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -55,12 +53,16 @@ fun sessionsRoot(context: Context): File = File(context.getExternalFilesDir(null
 
 /** Lista de sesiones grabadas (vertical), de la más nueva a la más vieja, con «Compartir». */
 @Composable
-fun SessionsScreen(activeSessionDir: String?, onBack: () -> Unit) {
+fun SessionsScreen(
+    activeSessionDir: String?,
+    /** Sesión cuyo zip se está armando (lo arma la actividad, para que siga al cambiar de pantalla). */
+    sharingName: String?,
+    shareError: String?,
+    onShare: (SessionSummary) -> Unit,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var sessions by remember { mutableStateOf<List<SessionSummary>?>(null) }
-    var sharing by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         sessions = withContext(Dispatchers.IO) { listSessions(sessionsRoot(context)) }
     }
@@ -79,7 +81,7 @@ fun SessionsScreen(activeSessionDir: String?, onBack: () -> Unit) {
             }
             OutlineButton("Volver", onClick = onBack)
         }
-        error?.let { Text(it, color = KartColors.Loss, fontSize = 14.sp) }
+        shareError?.let { Text(it, color = KartColors.Loss, fontSize = 14.sp) }
         val list = sessions
         when {
             list == null -> Text("Leyendo…", color = KartColors.Secondary, fontSize = 14.sp)
@@ -87,19 +89,8 @@ fun SessionsScreen(activeSessionDir: String?, onBack: () -> Unit) {
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(list, key = { it.name }) { s ->
                     val active = s.dir.absolutePath == activeSessionDir
-                    SessionRow(s, active = active, busy = sharing == s.name, enabled = sharing == null && !active) {
-                        sharing = s.name; error = null
-                        scope.launch {
-                            try {
-                                shareSession(context, s)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                error = "No se pudo preparar el zip: ${e.message}"
-                            } finally {
-                                sharing = null
-                            }
-                        }
+                    SessionRow(s, active = active, busy = sharingName == s.name, enabled = sharingName == null && !active) {
+                        onShare(s)
                     }
                 }
             }
@@ -143,14 +134,24 @@ private fun OutlineButton(text: String, enabled: Boolean = true, onClick: () -> 
 private fun dateText(millis: Long): String =
     SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(millis))
 
-/** Comprime la sesión en cacheDir/share (fuera del hilo principal) y abre el selector de Android. */
-private suspend fun shareSession(context: Context, s: SessionSummary) {
+/**
+ * Comprime la sesión en cacheDir/share (fuera del hilo principal) y abre el selector de Android.
+ * Lanza con un mensaje claro si no hay espacio o no se pudo.
+ */
+suspend fun shareSession(context: Context, s: SessionSummary) {
     val dir = File(context.cacheDir, "share")
     val zip = File(dir, "kart-${s.name}.zip")
     withContext(Dispatchers.IO) {
         // Sólo se guarda el último zip: con video pueden ser varios GB.
+        dir.mkdirs()
         dir.listFiles()?.forEach { it.delete() }
-        zipDir(s.dir, zip)
+        zipSpaceError(s.sizeBytes, dir.usableSpace)?.let { throw IllegalStateException(it) }
+        try {
+            zipDir(s.dir, zip)
+        } catch (e: java.io.IOException) {
+            dir.listFiles()?.forEach { it.delete() }   // no dejar un zip a medias ocupando espacio
+            throw IllegalStateException("No se pudo preparar el zip: ${e.message}", e)
+        }
     }
     val uri = FileProvider.getUriForFile(context, context.packageName + ".files", zip)
     val send = Intent(Intent.ACTION_SEND)

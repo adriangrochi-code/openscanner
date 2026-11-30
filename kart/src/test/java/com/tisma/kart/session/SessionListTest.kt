@@ -78,4 +78,11 @@ class SessionListTest {
             assertEquals(1000, z.getInputStream(z.getEntry("20261130-120000/video.mp4")).readBytes().size)
         }
     }
+
+    @Test fun espacioParaElZip() {
+        val mb = 1024L * 1024
+        assertNull(zipSpaceError(sessionBytes = 300 * mb, usableBytes = 2048 * mb))
+        assertEquals("No hay espacio para armar el zip: hacen falta 350 MB y quedan 200 MB libres.",
+            zipSpaceError(sessionBytes = 300 * mb, usableBytes = 200 * mb))
+    }
 }
