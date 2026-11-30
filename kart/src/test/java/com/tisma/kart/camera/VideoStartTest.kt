@@ -38,6 +38,50 @@ class VideoStartTest {
         assertFalse(shouldStartVideo(ready.copy(landscape = false)))
     }
 
+    @Test fun primerIntentoSinEspera() = assertEquals(VideoAction.START, videoAction(ready, attempts = 0))
+
+    @Test fun nadaQueHacerSiNoCorresponde() =
+        assertEquals(VideoAction.WAIT, videoAction(ready.copy(videoSession = "/s/B"), attempts = 0))
+
+    @Test fun reanudarTrasUnCorteEsperaUnPoco() =
+        assertEquals(VideoAction.START_AFTER_BACKOFF, videoAction(ready.copy(videoSession = "/s/B", interrupted = true), attempts = 0))
+
+    @Test fun reintentoTrasUnFalloEsperaUnPoco() =
+        assertEquals(VideoAction.START_AFTER_BACKOFF, videoAction(ready, attempts = 1))
+
+    /**
+     * El equipo rechaza la configuración: start() devuelve true pero el Recorder finaliza con error
+     * antes de cualquier Start. Cada Finalize marca «interrumpido» y se vuelve a intentar, pero sin
+     * Start el contador no vuelve a cero: al llegar al tope se abandona (no hay bucle infinito).
+     */
+    @Test fun finalizaSinStartNoReintentaParaSiempre() {
+        var attempts = 0
+        var inputs = ready
+        var starts = 0
+        repeat(1000) {
+            when (videoAction(inputs, attempts, maxAttempts = 20)) {
+                VideoAction.START, VideoAction.START_AFTER_BACKOFF -> {
+                    attempts++; starts++
+                    // start() == true: la sesión queda con video… y el Finalize llega con error, sin Start.
+                    inputs = inputs.copy(videoSession = "/s/B", interrupted = true)
+                    attempts = attemptsAfterEvent(attempts, "video_stop")
+                }
+                VideoAction.GIVE_UP, VideoAction.WAIT -> return@repeat
+            }
+        }
+        assertEquals(20, starts)
+        assertEquals(VideoAction.GIVE_UP, videoAction(inputs, attempts, maxAttempts = 20))
+    }
+
+    @Test fun soloElStartReiniciaElContador() {
+        assertEquals(0, attemptsAfterEvent(7, "video_start"))
+        assertEquals(7, attemptsAfterEvent(7, "video_stop"))
+        assertEquals(7, attemptsAfterEvent(7, "video_segment"))
+    }
+
+    @Test fun abandonadoDiceSinVideo() =
+        assertEquals(VideoStatus("Sin video", ok = false), videoStatus(true, "1080p 60", active = false, interrupted = true, gaveUp = true))
+
     @Test fun estadoDelVideoEnElHud() {
         assertEquals(VideoStatus("Video 1080p 60", ok = true), videoStatus(true, "1080p 60", active = true, interrupted = false))
         assertEquals(VideoStatus("Sin video (sin permiso)", ok = false), videoStatus(false, "", active = false, interrupted = false))

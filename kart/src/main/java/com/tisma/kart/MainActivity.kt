@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Surface
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -58,7 +59,9 @@ import com.tisma.kart.ui.KartColors
 import com.tisma.kart.ui.KartTheme
 import com.tisma.kart.ui.SessionsScreen
 import com.tisma.kart.camera.VideoStartInputs
-import com.tisma.kart.camera.shouldStartVideo
+import com.tisma.kart.camera.VideoAction
+import com.tisma.kart.camera.attemptsAfterEvent
+import com.tisma.kart.camera.videoAction
 import com.tisma.kart.camera.videoStatus
 import com.tisma.kart.session.SessionSummary
 import com.tisma.kart.ui.shareSession
@@ -88,8 +91,13 @@ class MainActivity : ComponentActivity() {
 
     /** Sesión (carpeta) para la que este grabador ya arrancó video con éxito; null = ninguna. */
     private var videoSession by mutableStateOf<String?>(null)
-    /** Sube cuando start() no pudo arrancar: vuelve a evaluar el arranque un poco después. */
-    private var videoRetry by mutableStateOf(0)
+    /**
+     * Intentos de video seguidos sin un `Start` de CameraX. Sólo el `video_start` lo vuelve a 0
+     * (ver [attemptsAfterEvent]); también es clave del efecto que reevalúa el arranque.
+     */
+    private var videoAttempts by mutableStateOf(0)
+    /** Se llegó al tope de intentos: HUD «Sin video» y un solo `video_give_up` en events.csv. */
+    private var videoGaveUp by mutableStateOf(false)
     /** Sesión cuyo zip se está armando para compartir (EMPEZAR queda desactivado mientras tanto). */
     private var sharingName by mutableStateOf<String?>(null)
     private var shareError by mutableStateOf<String?>(null)
@@ -134,7 +142,9 @@ class MainActivity : ComponentActivity() {
         refreshPermissions()   // pudo cambiar en Ajustes
         // Si el enlace de la cámara falló, se reintenta al volver (no hay video en curso que cortar).
         if (cameraGranted && cameraBound && recorder.bindFailed.value) recorder.bind(previewView)
-        videoRetry = 0   // al volver se puede volver a intentar el video
+        // Al volver, el video tiene otra tanda de intentos (si se abandonó, se reintenta).
+        videoAttempts = 0
+        videoGaveUp = false
     }
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
@@ -166,7 +176,8 @@ class MainActivity : ComponentActivity() {
         // Aún cerrando la sesión anterior (esperando el video): el servicio ignoraría el START.
         if (screen == Screen.HUD || pendingServiceStop != null || sharingName != null) return
         sawRecording = LiveStateBus.state.value.recording
-        videoRetry = 0
+        videoAttempts = 0
+        videoGaveUp = false
         RecordingService.start(this)
         screen = Screen.HUD   // el video arranca desde el HUD, ya en horizontal (ver maybeStartVideo)
     }
@@ -188,29 +199,46 @@ class MainActivity : ComponentActivity() {
         RecordingService.stop(this)
     }
 
-    /** Envuelve el sumidero de la sesión: al cerrar el video, sigue la parada pendiente del servicio. */
+    /**
+     * Envuelve el sumidero de la sesión: el `video_start` reinicia los intentos; al cerrar el video,
+     * sigue la parada pendiente del servicio. Llega en el hilo principal.
+     */
     private fun trackingSink(sink: (Long, String, String) -> Unit): (Long, String, String) -> Unit = { t, e, d ->
         sink(t, e, d)
+        videoAttempts = attemptsAfterEvent(videoAttempts, e)
         if (e == "video_stop" && pendingServiceStop != null) stopService()
     }
 
     /**
      * Arranca el video cuando se graba en el HUD, con la cámara enlazada, la actividad al frente y la
      * pantalla ya en horizontal. Si un corte (actividad en segundo plano) lo interrumpió, al volver
-     * sigue en `video-N.mp4` sin pisar el anterior.
+     * sigue en `video-N.mp4` sin pisar el anterior. Cada llamada a start() cuenta como intento hasta
+     * que llega su `Start`; reintentos y reanudaciones esperan [VIDEO_RETRY_MS] y, al llegar a
+     * [VIDEO_MAX_ATTEMPTS] sin un `Start`, se abandona (ver [videoAction]).
      */
     private suspend fun maybeStartVideo(inputs: VideoStartInputs) {
-        if (!shouldStartVideo(inputs) || videoRetry >= VIDEO_MAX_RETRIES) return
-        val dir = inputs.sessionDir ?: return
-        val sink = RecordingService.eventSinkForActiveSession()
-        recorder.setTargetRotation(display?.rotation ?: Surface.ROTATION_90)
-        if (sink != null && recorder.start(nextVideoFile(File(dir)), trackingSink(sink))) {
-            videoSession = dir   // sólo con éxito: si no, se reintenta
-            videoRetry = 0
-        } else {
-            delay(VIDEO_RETRY_MS)
-            videoRetry++
+        val action = videoAction(inputs, videoAttempts)
+        when (action) {
+            VideoAction.WAIT -> return
+            VideoAction.GIVE_UP -> {
+                if (!videoGaveUp) {
+                    videoGaveUp = true
+                    RecordingService.eventSinkForActiveSession()?.invoke(
+                        SystemClock.elapsedRealtimeNanos(), "video_give_up", "$videoAttempts intentos sin empezar")
+                }
+                return
+            }
+            VideoAction.START_AFTER_BACKOFF -> delay(VIDEO_RETRY_MS)
+            VideoAction.START -> {}
         }
+        val dir = inputs.sessionDir ?: return
+        // Cuenta antes de llamar: la clave del efecto cambia y, si no hubo éxito, se reevalúa.
+        videoAttempts++
+        val sink = RecordingService.eventSinkForActiveSession() ?: return
+        recorder.setTargetRotation(display?.rotation ?: Surface.ROTATION_90)
+        // true = la grabación se preparó; si el Recorder la finaliza antes del Start, el Finalize
+        // marca «interrumpido» y se vuelve a intentar con el contador sin reiniciar.
+        if (recorder.start(nextVideoFile(File(dir)), trackingSink(sink))) videoSession = dir
     }
 
     /** «Compartir»: el zip se arma en el alcance de la actividad (sigue aunque se cambie de pantalla). */
@@ -257,13 +285,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         // Arranque y reanudación del video: se reevalúa con cada cambio (p. ej. al llegar el Finalize
-        // de la sesión anterior, parada desde la notificación) y tras un start() fallido (videoRetry).
+        // de la sesión anterior, parada desde la notificación) y tras cada intento (videoAttempts).
         val startInputs = VideoStartInputs(
             onHud = screen == Screen.HUD, recording = live.recording, sessionDir = live.sessionDir,
             cameraReady = cameraGranted && quality.isNotEmpty(), videoActive = videoActive,
             interrupted = interrupted, videoSession = videoSession, resumed = resumed, landscape = landscape,
         )
-        LaunchedEffect(startInputs, videoRetry) { maybeStartVideo(startInputs) }
+        LaunchedEffect(startInputs, videoAttempts) { maybeStartVideo(startInputs) }
         // Parada desde fuera (notificación «Detener», disco lleno): volver a la grilla.
         LaunchedEffect(live.recording) {
             if (live.recording) sawRecording = true
@@ -317,7 +345,7 @@ class MainActivity : ComponentActivity() {
                     HudScreen(
                         model = hudModelOf(hudLive),
                         live = hudLive,
-                        video = videoStatus(cameraGranted, quality, videoActive, interrupted),
+                        video = videoStatus(cameraGranted, quality, videoActive, interrupted, videoGaveUp),
                         onStop = ::stopRecording,
                     )
                 }
@@ -340,8 +368,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val VIDEO_STOP_WAIT_MS = 2000L
+        /** Espera antes de reintentar o reanudar el video. */
         const val VIDEO_RETRY_MS = 500L
-        /** Tope de reintentos seguidos (10 s): un fallo duro no llena events.csv de video_stop. */
-        const val VIDEO_MAX_RETRIES = 20
     }
 }
