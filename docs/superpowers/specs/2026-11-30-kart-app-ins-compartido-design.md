@@ -43,6 +43,29 @@ probado en Tisma Scanner (`app/.../ins/`): se reutiliza en vez de escribirlo de 
   12. Un reproductor mínimo en la JVM (prueba o línea de comandos) que pasa un archivo de sesión
       por el INS, para afinarlo en casa con los datos reales.
 
+## Ampliaciones pedidas por el dueño (2026-11-30)
+
+- **Dinámica real del kart:** hasta ~2 g en curva, también en curvas lentas y cerradas
+  (45 km/h con 1,96 g ≈ radio 8 m, ~88°/s de giro). El simulador y las pruebas del INS deben
+  cubrir estos casos.
+- **Referencia de pista refinada con cada vuelta** (plan 4): no sólo las 2 vueltas de
+  calibración; cada vuelta parecida a la referencia se suma al promedio (el ruido del GPS baja
+  ~√N). Las vueltas anómalas (salida de pista, trompo) no entran. Un error constante del GPS no se
+  elimina promediando.
+- **Huella magnética bajo el techo (experimento):** el magnetómetro no sirve para el rumbo en el
+  kart (motor, chasis, techo de chapa), pero la deformación del campo por el techo se repite en
+  el mismo lugar; se prueba en casa con los datos crudos (que el plan 2 ya graba) si sirve para
+  ubicar al kart a lo largo del tramo techado comparando con vueltas anteriores.
+- **App de coaching (plan 5):** la pista sobre un mapa real (el GPS da las coordenadas de
+  partida; corrección fina por la línea de meta o a mano) y dónde mejorar, por curva, contra la
+  mejor vuelta. Dos modos:
+  - *En vivo:* delta contra la mejor vuelta (número grande + barra de color) y un aviso corto por
+    curva (color o pitido); nada de texto largo ni menús mientras se maneja.
+  - *En boxes:* mejor vuelta y última superpuestas en el mapa; por curva, tiempo ganado/perdido,
+    punto de frenada, velocidad mínima, vuelta al acelerador, línea y g usadas; las 2-3 curvas
+    donde más se pierde, con el consejo.
+  - Proveedor de mapa por decidir (OpenStreetMap gratis; satelital con licencia/costo).
+
 ## No objetivos (v1)
 
 Exportar video con HUD, suscripción/cuentas/pagos, GoPro o cámara Bluetooth, sensor de velocidad
