@@ -73,6 +73,17 @@ class KartSim(
         return run(segs)
     }
 
+    /**
+     * Rest, `curveSeconds` acelerando a `accel` mientras gira a `yawRate` rad/s, y luego
+     * `straightSeconds` acelerando a `accel` en recta.
+     */
+    fun launchInCurve(accel: Double, yawRate: Double, curveSeconds: Double, straightSeconds: Double): Sequence<SimSample> =
+        run(listOf(Seg(REST_S, 0.0, 0.0), Seg(curveSeconds, accel, yawRate), Seg(straightSeconds, accel, 0.0)))
+
+    /** Rest y luego `seconds` de empuje hacia atrás (aceleración `-accel` en el eje del kart), sin girar. */
+    fun pushBackwards(accel: Double, seconds: Double): Sequence<SimSample> =
+        run(listOf(Seg(REST_S, 0.0, 0.0), Seg(seconds, -accel, 0.0)))
+
     private fun launchSegs(speed: Double) =
         listOf(Seg(REST_S, 0.0, 0.0), Seg(speed / LAUNCH_ACCEL, LAUNCH_ACCEL, 0.0))
 
