@@ -182,9 +182,14 @@ class RecordingService : Service() {
 
         @Volatile private var activeWriter: SessionWriter? = null
 
-        /** Escribe un evento en la sesión activa desde la UI (p. ej. video_start); sin sesión no hace nada. */
-        fun logEvent(tNs: Long, event: String, detail: String = "") {
-            activeWriter?.event(tNs, event, detail)   // SessionWriter.event es @Synchronized
+        /**
+         * Sumidero de eventos ligado a la sesión activa en este momento (null si no se graba).
+         * Captura el writer: si la sesión termina, los eventos tardíos se descartan (SessionWriter
+         * ignora escrituras tras close) y nunca caen en otra sesión.
+         */
+        fun eventSinkForActiveSession(): ((Long, String, String) -> Unit)? {
+            val w = activeWriter ?: return null
+            return { t, e, d -> w.event(t, e, d) }   // SessionWriter.event es @Synchronized
         }
 
         fun start(context: Context) = context.startForegroundService(

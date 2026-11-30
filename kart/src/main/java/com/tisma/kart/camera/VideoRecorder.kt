@@ -25,6 +25,17 @@ import java.io.File
 /** Texto de calidad, p. ej. «1080p 60». Lógica pura, probada en JVM. */
 fun qualityLabel(heightPx: Int, fps: Int): String = "${heightPx}p $fps"
 
+/**
+ * Detalle de `video_stop`. [reason] no nulo = corte provocado por nosotros (p. ej. "rebind");
+ * si no se pidió parar ni hay motivo, la grabación se interrumpió (ciclo de vida, error del sistema).
+ */
+fun stopDetail(stopRequested: Boolean, reason: String?, hasError: Boolean, error: Int): String = when {
+    reason != null -> "interrumpido ($reason)"
+    !stopRequested -> "interrumpido (error $error)"
+    hasError -> "error $error"
+    else -> "ok"
+}
+
 /** Elige 60 fps si algún rango soportado lo alcanza; si no, 30. */
 fun chooseFps(ranges: Collection<Pair<Int, Int>>): Int =
     if (ranges.any { it.first <= 60 && it.second >= 60 }) 60 else 30
@@ -41,11 +52,18 @@ class VideoRecorder(private val context: Context, private val lifecycleOwner: Li
 
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
+    private var stopRequested = false
+    private var stopReason: String? = null
+
+    private val _wasInterrupted = MutableStateFlow(false)
+    /** true si la última grabación se cortó sin pedirlo (la UI debe reiniciar al volver); se limpia en start. */
+    val wasInterrupted: StateFlow<Boolean> = _wasInterrupted
 
     /** Enlaza vista previa y captura de video a la cámara trasera. Llamar en el hilo principal. */
     fun bind(previewView: PreviewView) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+          runCatching {
             val provider = future.get()
             val selector = CameraSelector.DEFAULT_BACK_CAMERA
             val info = selector.filter(provider.availableCameraInfos).firstOrNull()
@@ -61,12 +79,15 @@ class VideoRecorder(private val context: Context, private val lifecycleOwner: Li
                 .setTargetFrameRate(Range(fps, fps))
                 .build()
             val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+            // Reenlazar mataría una grabación en curso: se para antes y queda registrado.
+            if (recording != null) { stopReason = "rebind"; recording?.stop() }
             runCatching {
                 provider.unbindAll()
                 provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
                 videoCapture = capture
                 _quality.value = qualityLabel(if (quality == Quality.FHD) 1080 else 720, fps)
             }.onFailure { _quality.value = "" }
+          }.onFailure { _quality.value = "" }   // fallo del proveedor: sin cámara, pero sin tumbar la app
         }, ContextCompat.getMainExecutor(context))
     }
 
@@ -78,24 +99,33 @@ class VideoRecorder(private val context: Context, private val lifecycleOwner: Li
     fun start(file: File, onEvent: (tNs: Long, event: String, detail: String) -> Unit) {
         val capture = videoCapture ?: return
         if (recording != null) return
-        recording = capture.output
-            .prepareRecording(context, FileOutputOptions.Builder(file).build())
-            .start(ContextCompat.getMainExecutor(context)) { ev ->
-                when (ev) {
-                    is VideoRecordEvent.Start ->
-                        onEvent(SystemClock.elapsedRealtimeNanos(), "video_start", "")
-                    is VideoRecordEvent.Finalize -> {
-                        val detail = if (ev.hasError()) "error ${ev.error}" else ""
-                        onEvent(SystemClock.elapsedRealtimeNanos(), "video_stop", detail)
-                        recording = null
+        stopRequested = false; stopReason = null; _wasInterrupted.value = false
+        runCatching {
+            file.parentFile?.mkdirs()
+            recording = capture.output
+                .prepareRecording(context, FileOutputOptions.Builder(file).build())
+                .start(ContextCompat.getMainExecutor(context)) { ev ->
+                    when (ev) {
+                        is VideoRecordEvent.Start ->
+                            onEvent(SystemClock.elapsedRealtimeNanos(), "video_start", "")
+                        is VideoRecordEvent.Finalize -> {
+                            val detail = stopDetail(stopRequested, stopReason, ev.hasError(), ev.error)
+                            if (detail.startsWith("interrumpido") && stopReason == null) _wasInterrupted.value = true
+                            onEvent(SystemClock.elapsedRealtimeNanos(), "video_stop", detail)
+                            recording = null
+                        }
+                        else -> {}
                     }
-                    else -> {}
                 }
-            }
+        }.onFailure {
+            recording = null
+            onEvent(SystemClock.elapsedRealtimeNanos(), "video_stop", "no se pudo iniciar: ${it.message}")
+        }
     }
 
     /** Detiene la grabación; el `video_stop` llega con el Finalize. */
     fun stop() {
+        stopRequested = true
         recording?.stop()
     }
 }
