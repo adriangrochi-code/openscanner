@@ -24,7 +24,69 @@ class LapTimerTest {
             assertEquals(i + 1, l.number)
             assertEquals(20_000.0, l.timeMs.toDouble(), 20.0)
         }
-        assertEquals(4, t.state(Oval.lastT).lapNumber)
+        val st = t.state(Oval.lastT)
+        assertEquals(4, st.lapNumber)
+        assertTrue("ideal ${st.idealLapMs} > mejor ${st.bestLapMs}", st.idealLapMs!! <= st.bestLapMs!!)
+        assertEquals(0L, t.state(0).currentLapMs)   // reloj anterior al cruce: nunca negativo
+    }
+
+    /** Kart quieto (o casi) con ruido de GPS sobre la línea, desde [t0Ns] durante [secs] s a 10 Hz. */
+    private fun jitterOnLine(t: LapTimer, rnd: Random, t0Ns: Long, secs: Int, speed: Double, crawl: Double = 0.0,
+                             startN: Double = 0.0): Long {
+        var tNs = t0Ns
+        for (i in 0 until secs * 10) {
+            tNs = t0Ns + i * 100_000_000L
+            val n = startN + crawl * i / 10.0
+            t.onPosition(tNs, P2(rnd.nextGaussian() * 3.0, n + rnd.nextGaussian() * 3.0), speed, null)
+        }
+        return tNs
+    }
+
+    @Test fun stoppedOrCrawlingOnLineNoPhantomLaps() {
+        for (seed in 1L..10L) {
+            val stopped = LapTimer(northLine())
+            val end = jitterOnLine(stopped, Random(seed), 0, 60, speed = 0.0)
+            assertEquals("parado, semilla $seed", 0, stopped.state(end).lapNumber)
+            val crawling = LapTimer(northLine())
+            val end2 = jitterOnLine(crawling, Random(seed), 0, 60, speed = 1.0, crawl = 1.0, startN = -30.0)
+            assertEquals("a 1 m/s, semilla $seed", 0, crawling.state(end2).lapNumber)
+            assertTrue(crawling.state(end2).laps.isEmpty())
+        }
+    }
+
+    @Test fun parkedOnLineWithSpuriousSpeedNeedsDistance() {
+        // Velocidad informada falsa de 4 m/s estando parado sobre la línea: pasa el filtro de velocidad y el de
+        // 10 s; lo frena la distancia (50 m antes de conocer la vuelta; luego, media vuelta = 150 m).
+        val a = LapTimer(northLine())
+        Oval.drive(a, -50.0, 1.0, 10) { _, _ -> 15.0 }
+        assertEquals(1, a.state(Oval.lastT).lapNumber)
+        jitterOnLine(a, Random(3), Oval.lastT + 100_000_000L, 12, speed = 4.0)   // 48 m < 50 m
+        assertEquals(1, a.state(0).lapNumber)
+
+        val b = LapTimer(northLine())
+        Oval.drive(b, -50.0, 301.0, 10) { _, _ -> 15.0 }
+        assertEquals(2, b.state(Oval.lastT).lapNumber)
+        jitterOnLine(b, Random(3), Oval.lastT + 100_000_000L, 30, speed = 4.0)   // 120 m < 150 m
+        assertEquals(2, b.state(0).lapNumber)
+    }
+
+    @Test fun noisyStandingLineLearnsHeadingFromLongBaseline() {
+        for (seed in 1L..20L) {
+            val t = LapTimer(northLine(heading = null))
+            val rnd = Random(seed)
+            val laps = Oval.drive(t, -50.0, 610.0, 10, passHeading = false, noise = { rnd.nextGaussian() * 3.0 }) { _, _ -> 15.0 }
+            val h = t.line.headingDeg!!
+            val err = minOf(h, 360.0 - h)
+            assertTrue("semilla $seed: rumbo $h", err < 20.0)
+            assertEquals("semilla $seed", 2, laps.size)
+        }
+    }
+
+    @Test fun standingLinePrefersFixHeading() {
+        val t = LapTimer(northLine(heading = null))
+        val rnd = Random(5)
+        Oval.drive(t, -50.0, 10.0, 10, passHeading = true, noise = { rnd.nextGaussian() * 3.0 }) { _, _ -> 15.0 }
+        assertEquals(0.0, t.line.headingDeg!!, 1e-9)
     }
 
     @Test fun gpsJitterNearLineCountsOnce() {
@@ -150,9 +212,31 @@ class LapTimerTest {
         assertEquals(0.0, (lap2[2] - lap1[2]).toDouble(), 50.0)   // S3 ≈ 0
         val ideal = (0..2).sumOf { minOf(lap1[it], lap2[it]) }
         val after = t.state(Oval.lastT)
-        assertEquals(ideal, after.idealLapMs)
+        // Ideal = suma de los mejores sectores, pero nunca por encima de la mejor vuelta (el redondeo de cada
+        // sector a ms puede sumar 1 ms de más).
+        assertEquals(minOf(ideal, after.bestLapMs!!), after.idealLapMs)
+        assertTrue(ideal - after.bestLapMs!! <= 2)
         assertEquals(20_000.0, after.idealLapMs!!.toDouble(), 50.0)
         assertEquals(ideal, after.sectors.sumOf { it.bestMs!! })
+
+        // Sectores de la vuelta recién cerrada (la 2) para el HUD, con delta contra el mejor anterior.
+        val last = after.lastLapSectors
+        assertEquals(3, last.size)
+        assertTrue(last.all { it.done })
+        assertEquals(lap2, last.map { it.timeMs })
+        assertEquals(0.0, last[0].deltaMs!!.toDouble(), 50.0)
+        assertEquals(667.0, last[1].deltaMs!!.toDouble(), 60.0)
+        assertEquals(0.0, last[2].deltaMs!!.toDouble(), 50.0)
+        assertEquals(lap1[1], last[1].bestMs)
+    }
+
+    @Test fun lastLapSectorsOfFirstLapHaveNoDelta() {
+        val t = LapTimer(northLine())
+        assertTrue(t.state(0).lastLapSectors.isEmpty())
+        Oval.drive(t, -50.0, 310.0, 50) { _, _ -> 15.0 }
+        val last = t.state(Oval.lastT).lastLapSectors
+        assertEquals(3, last.size)
+        assertTrue(last.all { it.done && it.deltaMs == null && it.timeMs != null })
     }
 
     @Test fun initialStateShowsNothing() {

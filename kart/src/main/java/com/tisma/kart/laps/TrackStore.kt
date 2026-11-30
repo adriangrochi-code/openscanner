@@ -2,6 +2,7 @@ package com.tisma.kart.laps
 
 import com.tisma.kart.session.MetaJson
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -10,14 +11,15 @@ import java.nio.file.StandardCopyOption
 /**
  * Líneas de meta guardadas, una por circuito, en un JSON propio:
  * `{"lines":[{"lat":..,"lon":..,"heading":..|null,"half_width":..}]}`.
- * Escritura atómica (.tmp + move). Un archivo ausente o dañado se trata como vacío. Sin android.*.
+ * Escritura atómica (.tmp con fsync + move). Un archivo ausente o dañado se lee como vacío; al guardar, uno dañado
+ * se aparta a `.bak` en vez de pisarlo. Sin android.*.
  */
 class TrackStore(private val file: File) {
 
     /** La línea guardada más cercana a (lat, lon), o null si ninguna está a menos de [maxDistM]. */
     fun nearest(lat: Double, lon: Double, maxDistM: Double = 2000.0): FinishLine? {
         val frame = LocalFrame(lat, lon)
-        return load()
+        return (load() ?: emptyList())
             .map { it to frame.toLocal(it.lat, it.lon).let { p -> Math.hypot(p.e, p.n) } }
             .filter { it.second <= maxDistM }
             .minByOrNull { it.second }?.first
@@ -26,11 +28,20 @@ class TrackStore(private val file: File) {
     /** Guarda [line]; sustituye la que hubiera del mismo circuito (a menos de [SAME_TRACK_M]). */
     fun save(line: FinishLine) {
         val frame = LocalFrame(line.lat, line.lon)
-        val others = load().filter { o -> frame.toLocal(o.lat, o.lon).let { Math.hypot(it.e, it.n) } > SAME_TRACK_M }
+        val existing = load()
+        if (existing == null) {
+            // No se pisa un archivo que no se entiende: se aparta para poder recuperarlo a mano.
+            Files.move(file.toPath(), File(file.path + ".bak").toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+        val others = (existing ?: emptyList())
+            .filter { o -> frame.toLocal(o.lat, o.lon).let { Math.hypot(it.e, it.n) } > SAME_TRACK_M }
         val tmp = File(file.path + ".tmp")
         try {
             file.parentFile?.mkdirs()
-            tmp.writeText(write(others + line), Charsets.UTF_8)
+            FileOutputStream(tmp).use { out ->
+                out.write(write(others + line).toByteArray(Charsets.UTF_8))
+                out.fd.sync()   // que el contenido esté en disco antes del rename
+            }
             try {
                 Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE)
             } catch (e: AtomicMoveNotSupportedException) {
@@ -42,7 +53,8 @@ class TrackStore(private val file: File) {
         }
     }
 
-    private fun load(): List<FinishLine> = try {
+    /** Líneas guardadas; vacío si no hay archivo, null si el archivo existe pero no se puede leer. */
+    private fun load(): List<FinishLine>? = try {
         if (!file.isFile) emptyList() else {
             val o = MetaJson.Parser(file.readText(Charsets.UTF_8)).parseObject()
             (o["lines"] as List<*>).map {
@@ -56,7 +68,7 @@ class TrackStore(private val file: File) {
             }
         }
     } catch (e: Exception) {
-        emptyList()
+        null
     }
 
     private fun write(lines: List<FinishLine>): String = buildString {

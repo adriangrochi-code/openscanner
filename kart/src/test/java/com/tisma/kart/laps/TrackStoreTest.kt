@@ -51,4 +51,17 @@ class TrackStoreTest {
         assertNull(TrackStore(f).nearest(lat, lon))
         File(tmp.root, "missing.json").let { assertNull(TrackStore(it).nearest(lat, lon)) }
     }
+
+    @Test fun savingOverUnreadableFileKeepsItAsBak() {
+        val f = File(tmp.root, "tracks.json")
+        f.writeText("{\"lines\": [{\"lat\": 1.0, \"lo")
+        val (lat, lon) = at(0.0, 0.0)
+        TrackStore(f).save(FinishLine(lat, lon, 90.0))
+        assertEquals("{\"lines\": [{\"lat\": 1.0, \"lo", File(tmp.root, "tracks.json.bak").readText())
+        assertEquals(FinishLine(lat, lon, 90.0), TrackStore(f).nearest(lat, lon))
+        // Un archivo bueno no genera .bak.
+        File(tmp.root, "tracks.json.bak").delete()
+        TrackStore(f).save(FinishLine(at(9_000.0, 0.0).first, at(9_000.0, 0.0).second, null))
+        assertEquals(false, File(tmp.root, "tracks.json.bak").exists())
+    }
 }
