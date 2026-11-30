@@ -1,0 +1,144 @@
+# App de kart con el INS del escáner — diseño técnico
+
+Fecha: 2026-11-30. Diseño de producto: doc «App de grabación de carreras de kart – Diseño v1»
+(https://claude.ai/artifact/6inzCgAA538R2CvrY325SF). Este documento resume lo necesario de ese doc
+y decide cómo se construye dentro de este repositorio.
+
+## Intención y por qué
+
+App Android para grabar carreras de kart con un HUD en vivo (velocidad, tiempo de vuelta, mapa),
+al estilo de HP Performance. Lo que la distingue es un INS propio con todos los sensores del
+teléfono, para seguir trazando la pista cuando un techo de chapa corta el GPS (cortes de menos de
+1 minuto). Importa la precisión relativa entre vueltas, no la absoluta. El INS ya existe y está
+probado en Tisma Scanner (`app/.../ins/`): se reutiliza en vez de escribirlo de nuevo.
+
+Éxito de la v1: grabar en una pista real y ver el HUD funcionando.
+
+## Objetivos
+
+- Una sola implementación del INS que usen las dos apps: una mejora sirve a ambas.
+- Segunda app (`:kart`) en este mismo repo que cubra el alcance de la v1 del doc de producto:
+  1. Registro en crudo de todos los sensores (acelerómetro, giróscopo, magnetómetro, barómetro,
+     GPS `Location` **y** mediciones GNSS crudas `GnssMeasurement`) a la máxima frecuencia, con un
+     reloj común (`elapsedRealtimeNanos`), en un archivo local por sesión.
+  2. Video con la cámara del teléfono con marcas de tiempo en el mismo reloj.
+  3. Servicio en primer plano: la grabación sigue con la pantalla apagada o la app en segundo plano.
+  4. Fusión simple GPS + IMU en vivo para el HUD.
+  5. Detección de vueltas y cronómetro (línea de meta).
+  6. Flujo de 2 vueltas de calibración que arma la referencia de la pista; avisa si son muy
+     distintas. La referencia se guarda por pista.
+  7. Reconstrucción del tramo sin GPS con suavizado adelante y atrás, **sobre las vueltas de
+     calibración**, para completar la referencia de la pista (es un paso tras la calibración, no
+     en vivo).
+  8. **Durante la carrera, en vivo**, el INS se corrige contra la referencia (como dice el doc de
+     producto): la posición se proyecta sobre la polilínea de referencia y entra al filtro como
+     medida; el progreso a lo largo de la pista es un estado. El error lateral queda pegado a la
+     pista; lo que se acumula es el error a lo largo de ella.
+  9. HUD que marca el dato como «estimado» mientras no hay GPS.
+  10. Un reproductor mínimo en la JVM (prueba o línea de comandos) que pasa un archivo de sesión
+      por el INS, para afinarlo en casa con los datos reales.
+
+## No objetivos (v1)
+
+Exportar video con HUD, suscripción/cuentas/pagos, GoPro o cámara Bluetooth, sensor de velocidad
+en rueda o eje, iPhone, nube.
+
+## Anti-objetivos
+
+- Romper el escáner: tras mover el INS, `:app` compila y sus pruebas pasan sin cambiar su
+  comportamiento.
+- Bifurcar el INS: nada de copiar archivos del INS dentro de `:kart`.
+- Que el HUD muestre como medida algo que es estimación.
+
+## Restricciones
+
+- Solo Android (GNSS crudo). minSdk 30 como el escáner (lo heredan los dispositivos de prueba).
+- Kart: vibración fuerte, más derrape que un auto, motor y chasis metálico cerca del teléfono.
+- Kotlin 2.1.21, AGP 8.10.1, JDK 17, Compose: lo mismo que `:app`.
+- Licencia del repo: AGPL-3.0 (ver Preguntas abiertas).
+
+## Enfoques considerados
+
+1. **Módulo compartido `:ins` en este repo + app `:kart` como segundo módulo (elegido).** Una
+   mejora al Kalman sirve a las dos; las pruebas del INS corren una vez. Coste: las dos apps
+   conviven en un repo cuyo README habla sólo del escáner.
+2. Copiar `ins/` a un repo nuevo: más rápido y separado, pero las dos copias divergen.
+3. Librería en un repo propio: lo más limpio, más trabajo de publicación y versionado ahora.
+
+El dueño eligió el 1.
+
+## Cómo se construye (decidido)
+
+### Módulo `:ins`
+
+- Librería **Kotlin/JVM pura** (`org.jetbrains.kotlin.jvm`, sin Android): todo `ins/` ya es Kotlin
+  puro salvo `DriftLog.kt`, que usa `org.json` y es específico del escáner → se queda en `:app`.
+- Se mueven: `Math3`, `MahonyFilter`, `TranslationKalman`, `StrapdownIns`, `GeoReference`,
+  `AccelCalibration`, `ImuStillTest`, `KeyframeSelector`, `OpticalFlow` (incluye
+  `OpticalVelocity`), `VisualOdometry` (StrapdownIns depende de estos dos), y sus 12 pruebas de
+  `app/src/test/.../ins/` (todas salvo `DriftLogTest`).
+- **Se mantiene el paquete `com.tisma.scanner.ins`** para no tocar los imports del escáner
+  (decisión del diseñador; renombrar a algo neutro queda para cuando haya nombre de producto).
+- Con `git mv`, para conservar el historial.
+- `:app` y `:kart` declaran `implementation(project(":ins"))`.
+
+### Ajustes del INS para un vehículo (en `:ins`, sin cambiar el comportamiento del escáner)
+
+Todo nuevo comportamiento es opcional y por defecto apagado, para que el escáner no cambie:
+
+- **Brújula opcional:** en el kart no se le pasa el magnetómetro al filtro (el motor y el chasis
+  la falsean); el rumbo lo da la velocidad Doppler del GNSS mientras haya señal.
+- **Velocidad máxima:** `StrapdownIns` limita hoy a `MAX_SPEED = 2.0` m/s (mano); pasa a ser
+  parámetro, con el valor actual por defecto.
+- **Rumbo por el GNSS** (nuevo, apagado por defecto): sin brújula nada corrige el rumbo; se añade
+  una corrección del rumbo con el curso GNSS cuando la velocidad y la precisión lo permiten. El
+  marco INS hoy está atado al norte magnético (`enuToIns`); en este modo se usa norte verdadero.
+- **Umbrales de ZUPT** ya son parámetros del constructor: el kart los fija para que sólo detecte
+  reposo real (grilla, boxes), no la vibración.
+- **Restricción de vehículo** (nueva): mientras se mueve, velocidad lateral y vertical ≈ 0 en el
+  marco del vehículo, aplicada con `TranslationKalman.velocityAlong` con una sigma que admite
+  derrape. Necesita la orientación del teléfono respecto del kart: se estima al arrancar (gravedad
+  en reposo + dirección de la primera aceleración en recta).
+- La odometría visual y la velocidad por cámara no se usan en el kart (suponen una pieza cerca y
+  la distancia de enfoque).
+
+### Módulo `:kart` (app)
+
+- **Montaje (decisión del diseñador, a confirmar en pista):** teléfono fijo y rígido en el kart,
+  horizontal, pantalla hacia el piloto y cámara trasera hacia adelante. Un solo teléfono muestra
+  el HUD y graba video. El servicio en primer plano existe para que un bloqueo de pantalla
+  accidental no corte la grabación; el uso normal es con la pantalla encendida.
+- El lector del archivo de sesión vive en `:kart` (en código JVM puro, para que el reproductor lo
+  use en las pruebas).
+
+- `applicationId` provisional `com.tisma.kart` (decisión del diseñador hasta tener nombre).
+- Compose para la UI; servicio en primer plano para la grabación.
+- Grabadores propios de sensores, GNSS crudo y video. Pueden basarse en `ImuRecorder` /
+  `GpsRecorder` del escáner, que no se mueven a `:ins` porque usan Android.
+- Lo específico del kart (vueltas, referencia de pista, ajuste a la referencia, suavizado
+  adelante-atrás del tramo sin GPS, HUD) vive en `:kart` y es lógica pura con pruebas de unidad
+  sobre datos sintéticos, como hace hoy el escáner con su INS.
+
+### CI
+
+- `.github/workflows/app-android.yml`: añadir `ins/**` y `kart/**` a los `paths`, y
+  `:ins:test :kart:assembleDebug :kart:testDebugUnitTest` a la compilación; subir también el APK
+  de `:kart`.
+
+## Lo que queda al constructor
+
+- Formato del archivo de sesión (sugerencia: CSV por sensor o un binario con cabecera; debe
+  reproducirse en casa para afinar el INS).
+- Cómo se marca la línea de meta (tocar en el mapa al calibrar, o el punto de inicio de la vuelta 1).
+- Algoritmo de ajuste a la referencia y de suavizado (p. ej. RTS sobre el Kalman), validado con
+  pruebas sintéticas que reproduzcan un corte de GPS de 60 s.
+- Diseño visual del HUD.
+- Orden de trabajo: primero mover `:ins` con el escáner en verde, luego `:kart`.
+
+## Preguntas abiertas
+
+- **Licencia:** el repo es AGPL-3.0. Si la app de kart será de pago y cerrada, ¿el INS es todo
+  código propio del dueño (para poder licenciarlo distinto), y `:kart` se publica bajo otra
+  licencia dentro de este repo?
+- Las del doc de producto: detección del techo, sensor de velocidad futuro, referencia por pista o
+  por piloto, modelo de suscripción.
