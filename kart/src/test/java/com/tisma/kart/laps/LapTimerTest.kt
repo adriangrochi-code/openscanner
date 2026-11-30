@@ -56,7 +56,7 @@ class LapTimerTest {
 
     @Test fun parkedOnLineWithSpuriousSpeedNeedsDistance() {
         // Velocidad informada falsa de 4 m/s estando parado sobre la línea: pasa el filtro de velocidad y el de
-        // 10 s; lo frena la distancia (50 m antes de conocer la vuelta; luego, media vuelta = 150 m).
+        // 10 s; lo frena la distancia (50 m antes de conocer la vuelta; luego, 0,4 de la vuelta más corta = 120 m).
         val a = LapTimer(northLine())
         Oval.drive(a, -50.0, 1.0, 10) { _, _ -> 15.0 }
         assertEquals(1, a.state(Oval.lastT).lapNumber)
@@ -66,7 +66,7 @@ class LapTimerTest {
         val b = LapTimer(northLine())
         Oval.drive(b, -50.0, 301.0, 10) { _, _ -> 15.0 }
         assertEquals(2, b.state(Oval.lastT).lapNumber)
-        jitterOnLine(b, Random(3), Oval.lastT + 100_000_000L, 30, speed = 4.0)   // 120 m < 150 m
+        jitterOnLine(b, Random(3), Oval.lastT + 100_000_000L, 28, speed = 4.0)   // 112 m < 0,4 · 300 = 120 m
         assertEquals(2, b.state(0).lapNumber)
     }
 
@@ -182,6 +182,50 @@ class LapTimerTest {
         val lap2 = t.sectorTimesMs(2)!!
         assertEquals(100_000.0 / 16.5, lap2[0].toDouble(), 50.0)
         assertEquals(20_000.0 - 200_000.0 / 16.5, lap2[2].toDouble(), 50.0)
+    }
+
+    @Test fun missedFirstCrossingDoesNotCorruptSession() {
+        // La vuelta 1 pasa abierta (12 m, fuera de la media anchura) justo en la meta: el cronómetro ve una vuelta
+        // doble (600 m, 40 s). Las siguientes se cuentan una a una y los sectores salen a tercios de la vuelta real.
+        val t = LapTimer(northLine())
+        val laps = ArrayList<Lap>()
+        val dt = 20_000_000L
+        var tNs = 0L
+        var s = -50.0
+        while (s < 1500.0 + 10.0) {
+            val (p, h) = Oval.at(s)
+            val wide = if (s in 290.0..310.0) 12.0 else 0.0
+            t.onPosition(tNs, P2(p.e + wide, p.n), 15.0, h)?.let { laps += it }
+            s += 15.0 * dt / 1e9; tNs += dt
+        }
+        assertEquals(listOf(1, 2, 3, 4), laps.map { it.number })
+        assertEquals(40_000.0, laps[0].timeMs.toDouble(), 30.0)
+        for (l in laps.drop(1)) assertEquals(20_000.0, l.timeMs.toDouble(), 30.0)
+        for (n in 2..4) {
+            val sec = t.sectorTimesMs(n)!!
+            for (x in sec) assertEquals("vuelta $n: $sec", 20_000.0 / 3, x.toDouble(), 50.0)
+        }
+        assertNull("la vuelta doble no tiene sectores", t.sectorTimesMs(1))
+        val st = t.state(tNs)
+        assertEquals(20_000.0, st.idealLapMs!!.toDouble(), 60.0)
+        assertEquals(20_000.0, st.bestLapMs!!.toDouble(), 30.0)
+    }
+
+    @Test fun cutsStayStableAfterConfirmed() {
+        // Vueltas 1–3 de 300 m: cortes confirmados en 100/200. Una vuelta 4 más corta que la tolerancia (con la
+        // velocidad informada un 20 % menor: 240 m integrados) no los vuelve a mover.
+        val t = LapTimer(northLine())
+        val dt = 20_000_000L
+        var tNs = 0L
+        var s = -50.0
+        while (s < 1200.0 + 10.0) {
+            val (p, h) = Oval.at(s)
+            t.onPosition(tNs, p, if (s >= 900.0 && s < 1200.0) 12.0 else 15.0, h)
+            s += 15.0 * dt / 1e9; tNs += dt
+        }
+        val lap3 = t.sectorTimesMs(3)!!
+        for (x in lap3) assertEquals(20_000.0 / 3, x.toDouble(), 50.0)
+        assertNull("fuera de tolerancia: sin sectores", t.sectorTimesMs(4))
     }
 
     @Test fun passingOutsideHalfWidthNotCounted() {

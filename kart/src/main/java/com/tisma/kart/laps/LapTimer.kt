@@ -31,11 +31,16 @@ data class SectorState(val index: Int, val timeMs: Long?, val deltaMs: Long?, va
  * - Cruce = intersección del segmento entre dos posiciones con la línea (perpendicular al rumbo, ±halfWidthM),
  *   en el sentido de marcha (movimiento a menos de 90° del rumbo de la línea); instante interpolado.
  * - Se ignoran los cruces a menos de 10 s del anterior (también es la vuelta mínima válida), los hechos a ≤ 3 m/s
- *   y los que llegan sin haber recorrido max(50 m, media primera vuelta) desde el anterior: así un kart parado o
- *   arrastrándose sobre la línea con ruido de GPS no hace vueltas fantasma.
+ *   y los que llegan sin haber recorrido max(50 m, 0,4 × la vuelta cerrada más corta) desde el anterior: así un kart
+ *   parado o arrastrándose sobre la línea con ruido de GPS no hace vueltas fantasma. Con la más corta (no la primera)
+ *   un cruce perdido en la vuelta 1 (vuelta doble) no deja fuera las siguientes; 0,4 y no 0,5 porque media vuelta
+ *   doble es justo una vuelta real.
  * - Sin rumbo, la primera pasada a ≤ 15 m del punto con > 3 m/s fija el rumbo y abre la vuelta 1. El rumbo es el
  *   del fix si lo trae; si no, el eje de las posiciones de los últimos 20 m (una base corta con ruido engaña).
- * - Sectores: 3 tramos por distancia, cortados en 1/3 y 2/3 de la primera vuelta válida.
+ * - Sectores: 3 tramos por distancia, cortados en 1/3 y 2/3 de la primera vuelta cerrada. Si después aparece una
+ *   más corta que el 85 % de ella (la primera era doble por un cruce perdido), los cortes se rehacen una sola vez
+ *   con esa y se recalculan los sectores de las vueltas ya cerradas; con 2 vueltas que confirman la longitud (±15 %)
+ *   quedan fijos. Una vuelta fuera de ±15 % de la longitud de los cortes no tiene sectores.
  * - Delta: tiempo actual − tiempo de la mejor vuelta a la misma distancia (integrada de la velocidad).
  * - Números: la primera vuelta es la `lapOffset + 1` (un cronómetro nuevo a mitad de sesión sigue la numeración).
  */
@@ -65,12 +70,19 @@ class LapTimer(
     private val laps = ArrayList<Lap>()
     private var bestTrace: List<TracePoint>? = null
     private var bestLapNs: Long? = null
-    /** Cortes de sector (distancia desde la línea), fijados con la primera vuelta válida. */
+    /** Cortes de sector (distancia desde la línea), de la vuelta de longitud [cutsLapM]. */
     private var cuts: DoubleArray? = null
+    private var cutsLapM = 0.0
+    /** Los cortes ya no cambian (se rehicieron una vez o los confirmaron 2 vueltas). */
+    private var cutsFinal = false
+    private var cutsConfirmations = 0
+    /** Vueltas cerradas mientras los cortes pueden cambiar: para recalcular sus sectores. */
+    private class ClosedLap(val number: Int, val trace: List<TracePoint>, val lapNs: Long, val distM: Double)
+    private val provisional = ArrayList<ClosedLap>()
     /** Tiempos de sector (ns) de cada vuelta cerrada, por número de vuelta. */
     private val lapSectorsNs = HashMap<Int, LongArray>()
-    /** Longitud integrada de la primera vuelta válida. */
-    private var firstLapM: Double? = null
+    /** Longitud integrada de la vuelta cerrada más corta. */
+    private var shortestLapM: Double? = null
     private var odoM = 0.0
     private val recent = ArrayDeque<OdoPoint>()
 
@@ -113,7 +125,7 @@ class LapTimer(
             val distSinceLast = lapDistM + f * incM
             val last = lastCrossNs
             val counts = speedAtCross > MIN_CROSS_SPEED_MPS && (last == null ||
-                (crossNs - last >= MIN_LAP_NS && distSinceLast > maxOf(MIN_LAP_M, (firstLapM ?: 0.0) / 2.0)))
+                (crossNs - last >= MIN_LAP_NS && distSinceLast > minLapDistM()))
             if (counts) {
                 val closed = onCross(crossNs, lapDistM + f * incM)
                 lapDistM = (1 - f) * incM
@@ -208,12 +220,9 @@ class LapTimer(
             trace.add(TracePoint(crossNs - lapStartNs, distAtCrossM))
             val lap = Lap(lapNumber + lapOffset, lapStartNs, crossNs)
             laps += lap
-            if (cuts == null) {
-                firstLapM = distAtCrossM
-                cuts = doubleArrayOf(distAtCrossM / 3.0, distAtCrossM * 2.0 / 3.0)
-            }
-            closedSectors(trace, crossNs - lapStartNs)?.let { lapSectorsNs[lap.number] = it }
             val lapNs = crossNs - lapStartNs
+            shortestLapM = minOf(shortestLapM ?: distAtCrossM, distAtCrossM)
+            onLapLength(ClosedLap(lap.number, trace, lapNs, distAtCrossM))
             if (bestLapNs.let { it == null || lapNs < it }) {
                 bestLapNs = lapNs
                 bestTrace = trace
@@ -225,6 +234,42 @@ class LapTimer(
         lastCrossNs = crossNs
         trace = ArrayList<TracePoint>().apply { add(TracePoint(0, 0.0)) }
         return closed
+    }
+
+    private fun minLapDistM(): Double = maxOf(MIN_LAP_M, GUARD_FRACTION * (shortestLapM ?: 0.0))
+
+    private fun withinCutsTolerance(distM: Double): Boolean =
+        cuts != null && abs(distM - cutsLapM) <= CUTS_TOLERANCE * cutsLapM
+
+    private fun setCuts(distM: Double) {
+        cuts = doubleArrayOf(distM / 3.0, distM * 2.0 / 3.0)
+        cutsLapM = distM
+    }
+
+    /** Cortes de sector y sectores de la vuelta que se acaba de cerrar (ver la regla en la clase). */
+    private fun onLapLength(c: ClosedLap) {
+        when {
+            cuts == null -> setCuts(c.distM)
+            !cutsFinal && c.distM < (1 - CUTS_TOLERANCE) * cutsLapM -> {
+                // La vuelta de los cortes era más larga (doble): se rehacen con ésta, una sola vez.
+                setCuts(c.distM)
+                cutsFinal = true
+                for (p in provisional) {
+                    lapSectorsNs.remove(p.number)
+                    if (withinCutsTolerance(p.distM)) closedSectors(p.trace, p.lapNs)?.let { lapSectorsNs[p.number] = it }
+                }
+                provisional.clear()
+            }
+            !cutsFinal && withinCutsTolerance(c.distM) -> {
+                if (++cutsConfirmations >= CUTS_CONFIRMATIONS) { cutsFinal = true; provisional.clear() }
+            }
+        }
+        if (withinCutsTolerance(c.distM)) closedSectors(c.trace, c.lapNs)?.let { lapSectorsNs[c.number] = it }
+        if (!cutsFinal) {
+            provisional += c
+            // Longitudes que no se repiten nunca (cruces perdidos una y otra vez): no se guardan trazas sin fin.
+            if (provisional.size >= MAX_PROVISIONAL) { cutsFinal = true; provisional.clear() }
+        }
     }
 
     private fun closedSectors(tr: List<TracePoint>, lapNs: Long): LongArray? {
@@ -310,8 +355,14 @@ class LapTimer(
         const val LEARN_MIN_SPEED_MPS = 3.0
         /** Velocidad mínima (interpolada en el cruce) para que un cruce cuente. */
         const val MIN_CROSS_SPEED_MPS = 3.0
-        /** Distancia mínima entre cruces contados; tras la primera vuelta, la mitad de su longitud si es mayor. */
+        /** Distancia mínima entre cruces contados; con vueltas cerradas, [GUARD_FRACTION] de la más corta si es mayor. */
         const val MIN_LAP_M = 50.0
+        const val GUARD_FRACTION = 0.4
+        /** Tolerancia de longitud respecto de la vuelta de los cortes de sector. */
+        const val CUTS_TOLERANCE = 0.15
+        /** Vueltas dentro de la tolerancia que fijan los cortes. */
+        const val CUTS_CONFIRMATIONS = 2
+        const val MAX_PROVISIONAL = 10
         /** Base para el rumbo aprendido sin heading en el fix. */
         const val HEADING_BASE_M = 20.0
         const val HEADING_MIN_BASE_M = 10.0
