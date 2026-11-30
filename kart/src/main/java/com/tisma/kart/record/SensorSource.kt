@@ -8,6 +8,7 @@ import android.hardware.SensorManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
+import com.tisma.kart.accel.AccelTimer
 import com.tisma.kart.session.SessionWriter
 import com.tisma.scanner.ins.StrapdownIns
 import com.tisma.scanner.ins.Vec3
@@ -32,6 +33,8 @@ class SensorSource(context: Context, private val writer: SessionWriter, private 
 
     /** Acelerómetro suavizado (τ = [SMOOTH_S]) para la G en pantalla: la vibración del motor no cuenta. */
     @Volatile var accelSmooth: Vec3? = null; private set
+    /** Acelerómetro suavizado más corto ([AccelTimer.LAUNCH_ACCEL_SMOOTH_S]) para fechar el inicio del 0-100. */
+    @Volatile var accelLaunch: Vec3? = null; private set
     private var lastAccelNs = 0L
 
     fun start() {
@@ -76,6 +79,9 @@ class SensorSource(context: Context, private val writer: SessionWriter, private 
                 val dt = if (lastAccelNs == 0L) 0.0 else (t - lastAccelNs) * 1e-9
                 lastAccelNs = t
                 accelSmooth = if (prev == null) a else prev + (a - prev) * (dt / SMOOTH_S).coerceIn(0.0, 1.0)
+                val prevL = accelLaunch
+                accelLaunch = if (prevL == null) a
+                else prevL + (a - prevL) * (dt / AccelTimer.LAUNCH_ACCEL_SMOOTH_S).coerceIn(0.0, 1.0)
             }
             Sensor.TYPE_GYROSCOPE -> ins.onGyro(t, Vec3(x, y, z))
             Sensor.TYPE_MAGNETIC_FIELD -> ins.onMag(t, Vec3(x, y, z))

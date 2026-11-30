@@ -122,6 +122,20 @@ fun linearAccelFwdLeft(ins: InsState?, mountReady: Boolean, accelBody: Vec3?, ac
     return Pair(linear dot forwardBody, linear dot leftBody)
 }
 
+/**
+ * Aceleración longitudinal para [com.tisma.kart.accel.AccelTimer] (m/s²). Con el montaje listo, la de adelante.
+ * Sin montaje (la primera arrancada de la sesión es justo la que lo enseña: «adelante» sale de ese empuje) se usa
+ * el módulo de la aceleración lineal horizontal: desde parado, el empuje es hacia adelante. 0 sin INS nivelado.
+ */
+fun launchAccel(ins: InsState?, mountReady: Boolean, accelBody: Vec3?, accelBias: Vec3,
+                forwardBody: Vec3, leftBody: Vec3): Double {
+    if (mountReady) return linearAccelFwdLeft(ins, true, accelBody, accelBias, forwardBody, leftBody)?.first ?: 0.0
+    if (ins == null || accelBody == null) return 0.0
+    val up = ins.orientation.conj().rotate(Vec3(0.0, 0.0, 1.0))
+    val linear = accelBody - accelBias - up * MahonyFilter.GRAVITY
+    return (linear - up * (linear dot up)).norm()
+}
+
 /** Lógica pura (sin android.*) que convierte las entradas en lo que se muestra. */
 fun liveStateOf(i: LiveInputs): LiveState {
     val recent = i.fixTimesNs.filter { it > i.nowNs - GPS_WINDOW_NS && it <= i.nowNs }

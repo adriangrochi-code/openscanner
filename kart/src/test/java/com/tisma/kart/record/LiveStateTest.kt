@@ -158,4 +158,18 @@ class LiveStateTest {
         assertEquals(FinishLineMark.Idle, liveStateOf(inputs(s)).finishLineMark)
         assertEquals(FinishLineMark.Measuring, liveStateOf(inputs(s).copy(finishLineMark = FinishLineMark.Measuring)).finishLineMark)
     }
+
+    @Test fun launchAccelWithoutMountUsesHorizontalLinear() {
+        // Teléfono inclinado 20° sobre X; empuje de 4 m/s² horizontal (en el mundo) + gravedad, más un sesgo conocido.
+        val q = Quat.fromRotationVector(Vec3(Math.toRadians(20.0), 0.0, 0.0))
+        val st = InsState(0, q, Vec3.ZERO, Vec3.ZERO, false)
+        val bias = Vec3(0.1, -0.2, 0.05)
+        val world = Vec3(0.0, 4.0, 9.80665)
+        val body = q.conj().rotate(world) + bias
+        assertEquals(4.0, launchAccel(st, false, body, bias, Vec3.ZERO, Vec3.ZERO), 1e-3)
+        // Con montaje listo, la componente de adelante (con signo).
+        val fwdBody = q.conj().rotate(Vec3(0.0, -1.0, 0.0))
+        assertEquals(-4.0, launchAccel(st, true, body, bias, fwdBody, Vec3.ZERO), 1e-3)
+        assertEquals(0.0, launchAccel(null, false, body, bias, Vec3.ZERO, Vec3.ZERO), 0.0)
+    }
 }

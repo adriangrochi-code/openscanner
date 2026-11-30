@@ -19,6 +19,7 @@ import android.os.SystemClock
 import com.tisma.kart.MainActivity
 import com.tisma.kart.accel.AccelRun
 import com.tisma.kart.accel.AccelTimer
+import com.tisma.kart.accel.DopplerSpeedCorrection
 import com.tisma.kart.laps.FinishLines
 import com.tisma.kart.laps.Lap
 import com.tisma.kart.laps.LapSession
@@ -77,6 +78,9 @@ class RecordingService : Service() {
     /** Última muestra del INS y último fix ya pasados a los cronómetros. */
     private var lastInsFedNs = Long.MIN_VALUE
     private var lastFixFedNs = Long.MIN_VALUE
+    /** Velocidad del 0-100 corregida con el Doppler antes de alinear (ver [DopplerSpeedCorrection]). */
+    private var speedCorrection = DopplerSpeedCorrection()
+    private var lastCorrFixNs = Long.MIN_VALUE
 
     private var markState = FinishLineMark.Idle
     private var marking = false
@@ -172,6 +176,7 @@ class RecordingService : Service() {
         accelTimer = AccelTimer()
         lastAccel = null; lastAccelEndNs = null
         lastInsFedNs = Long.MIN_VALUE; lastFixFedNs = Long.MIN_VALUE
+        speedCorrection = DopplerSpeedCorrection(); lastCorrFixNs = Long.MIN_VALUE
         main.post(tick)
         main.post(fast)
     }
@@ -235,25 +240,34 @@ class RecordingService : Service() {
         val w = writer ?: return
         val g = gnss ?: return; val nav = ins ?: return; val s = sensors ?: return
         val laps = lapSession ?: return; val acc = accelTimer ?: return
+        val lastFix = g.lastFix
         val snap = synchronized(nav) {
             val mount = nav.mount
             val st = nav.latest()
+            // Fix nuevo sin el rumbo alineado (el INS aún no fusiona su Doppler): la velocidad del INS en su instante.
+            val fix = lastFix?.takeIf { it.tNs > lastCorrFixNs && it.speedMps != null && !nav.headingAligned }
             InsSnap(
                 st, nav.geo, nav.headingAligned, nav.declinationDeg, g.insOrigin.offset,
-                linearAccelFwdLeft(st, mount?.isReady ?: false, s.accelSmooth, nav.accelBias(),
+                launchAccel(st, mount?.isReady ?: false, s.accelLaunch, nav.accelBias(),
                     mount?.forwardBody ?: Vec3.ZERO, mount?.leftBody ?: Vec3.ZERO),
                 // Morro del kart (sólo con el rumbo alineado): da el sentido a una línea marcada parado.
                 noseDeg = if (st != null && nav.headingAligned && mount?.isReady == true)
                     forwardHeadingDeg(st.orientation, mount.forwardBody, nav.declinationDeg) else null,
+                fixForSpeed = fix?.let { f -> nav.stateAt(f.tNs)?.let { Triple(f.tNs, hypot(it.velocity.x, it.velocity.y), f.speedMps!!) } },
             )
         }
         val st = snap.state
         val insSpeed = st?.let { hypot(it.velocity.x, it.velocity.y) }
         val geo = snap.geo; val origin = snap.origin
+        lastFix?.let { lastCorrFixNs = maxOf(lastCorrFixNs, it.tNs) }
+        snap.fixForSpeed?.let { (t, ins, gnss) -> speedCorrection.onFix(t, ins, gnss) }
         if (st != null && insSpeed != null && st.timestampNs > lastInsFedNs) {
             lastInsFedNs = st.timestampNs
             val alt = if (geo != null && origin != null) geo.alt0 + (st.position.z - origin.z) else null
-            acc.onSample(st.timestampNs, insSpeed, snap.fwdLeft?.first ?: 0.0, st.stationary, alt)?.let { run ->
+            if (st.stationary) speedCorrection.onStationary()
+            // Alineado, el INS ya fusiona el Doppler: su velocidad tal cual. Si no, corregida con el Doppler.
+            val accelSpeed = if (snap.aligned) insSpeed else speedCorrection.speed(insSpeed)
+            acc.onSample(st.timestampNs, accelSpeed, snap.launchAccel, st.stationary, alt)?.let { run ->
                 accelRows(run).forEach(w::accel)
                 lastAccel = run; lastAccelEndNs = st.timestampNs
             }
@@ -276,8 +290,10 @@ class RecordingService : Service() {
 
     private class InsSnap(
         val state: com.tisma.scanner.ins.InsState?, val geo: com.tisma.scanner.ins.GeoReference?,
-        val aligned: Boolean, val declinationDeg: Double, val origin: Vec3?, val fwdLeft: Pair<Double, Double>?,
+        val aligned: Boolean, val declinationDeg: Double, val origin: Vec3?, val launchAccel: Double,
         val noseDeg: Double? = null,
+        /** (instante, velocidad del INS entonces, velocidad del fix) para [DopplerSpeedCorrection]. */
+        val fixForSpeed: Triple<Long, Double, Double>? = null,
     )
 
     private fun writeLap(w: SessionWriter, laps: LapSession, lap: Lap) = w.lap(lapRow(lap, laps.sectorTimesMs(lap.number)))

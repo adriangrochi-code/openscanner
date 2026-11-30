@@ -14,7 +14,9 @@ data class AccelRun(
 /**
  * Medición de aceleración 0-100 y cada 10 km/h. Puro JVM.
  *
- * - Se arma tras ≥ 0,5 s con `stationary`. Una arrancada sin haber estado armado (ya en movimiento) no se mide.
+ * - Se arma tras ≥ 0,5 s quieto: `stationary` del INS, o velocidad < 0,3 m/s sin aceleración (> 0,5 m/s²). Lo
+ *   segundo cubre la vibración fuerte del motor en ralentí, con la que el `stationary` del INS parpadea y nunca dura
+ *   0,5 s seguidos. Una arrancada sin haber estado armado (ya en movimiento) no se mide.
  * - t0 = primer instante con aceleración longitudinal > 0,5 m/s² que desemboca en velocidad > 0,3 m/s (sin rollout);
  *   si la aceleración cae antes de moverse (vibración), no hay corrida. Si ese instante tiene más de 1 s cuando
  *   la velocidad pasa de 0,3 m/s (empujón o pendiente parado), tampoco: hay que volver a pararse.
@@ -59,7 +61,7 @@ class AccelTimer {
 
     private fun stepIdle(tNs: Long, speed: Double, accel: Double, stationary: Boolean, altM: Double?) {
         if (!armed) {
-            if (stationary) {
+            if (stationary || (speed < START_SPEED_MPS && accel <= START_ACCEL_MPS2)) {
                 val since = stationarySinceNs ?: tNs.also { stationarySinceNs = it }
                 if (tNs - since >= ARM_NS) armed = true
             } else {
@@ -151,6 +153,12 @@ class AccelTimer {
     }
 
     companion object {
+        /**
+         * Suavizado (s) de la aceleración que recibe [onSample] (`SensorSource.accelLaunch`): más corto que el de la
+         * G en pantalla (0,2 s), porque su retraso atrasa t0; lo bastante largo para que la vibración del motor no
+         * pase el umbral de 0,5 m/s².
+         */
+        const val LAUNCH_ACCEL_SMOOTH_S = 0.1
         const val ARM_NS = 500_000_000L
         const val PLATEAU_NS = 1_000_000_000L
         /** Antigüedad máxima de la candidata a t0 cuando la velocidad pasa de 0,3 m/s. */

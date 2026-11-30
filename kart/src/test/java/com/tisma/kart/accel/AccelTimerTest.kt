@@ -118,7 +118,21 @@ class AccelTimerTest {
         assertNull(s.finished)
     }
 
-    @Test fun staleLaunchCandidateIsDropped() {
+    @Test fun flickeringStationaryStillArms() {
+        // Con la vibración fuerte del motor en ralentí el `stationary` del INS parpadea (nunca 0,5 s seguidos), pero
+        // el kart está quieto: velocidad < 0,3 m/s y sin aceleración. Se arma igual y la arrancada se mide.
+        val s = Sim(AccelTimer(), stepNs)
+        repeat(150) { i -> s.feed(0.1, 0.2, i % 7 < 4) }
+        assertTrue(s.timer.armed)
+        s.launch(4.0, 40.0)
+        assertNotNull(s.finished)
+        // En cambio, rodando despacio (> 0,3 m/s) sin `stationary` no se arma.
+        val r = Sim(AccelTimer(), stepNs)
+        repeat(150) { r.feed(0.5, 0.0, false) }
+        assertTrue(!r.timer.armed)
+    }
+
+        @Test fun staleLaunchCandidateIsDropped() {
         // Empujón o pendiente parado: > 0,5 m/s² durante 1,5 s sin pasar de 0,3 m/s; luego arranca.
         // La candidata tiene más de 1 s: no se fecha t0 hacia atrás y no hay corrida (hay que volver a pararse).
         val s = Sim(AccelTimer(), stepNs)
