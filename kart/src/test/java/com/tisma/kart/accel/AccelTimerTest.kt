@@ -117,4 +117,44 @@ class AccelTimerTest {
         s.launch(4.0, 40.0)
         assertNull(s.finished)
     }
+
+    @Test fun staleLaunchCandidateIsDropped() {
+        // Empujón o pendiente parado: > 0,5 m/s² durante 1,5 s sin pasar de 0,3 m/s; luego arranca.
+        // La candidata tiene más de 1 s: no se fecha t0 hacia atrás y no hay corrida (hay que volver a pararse).
+        val s = Sim(AccelTimer(), stepNs)
+        s.still(1.0)
+        repeat(150) { s.feed(0.1, 0.8, false) }
+        s.launch(4.0, 40.0)
+        assertNull(s.finished)
+        // Tras pararse de nuevo, la siguiente arrancada se mide normal.
+        s.still(1.0)
+        s.launch(4.0, 40.0)
+        assertNotNull(s.finished)
+        assertEquals(694.0, s.finished!!.splits.first { it.toKmh == 10 }.timeMs.toDouble(), 5.0)
+    }
+
+    @Test fun recentLaunchCandidateIsKept() {
+        // Aceleración 0,5 s antes de moverse (< 1 s): t0 es el inicio de la aceleración.
+        val s = Sim(AccelTimer(), stepNs)
+        s.still(1.0)
+        repeat(50) { s.feed(0.0, 4.0, false) }
+        s.launch(4.0, 40.0)
+        assertNotNull(s.finished)
+        assertEquals(694.0 + 500.0, s.finished!!.splits.first { it.toKmh == 10 }.timeMs.toDouble(), 15.0)
+    }
+
+    @Test fun runEndsAt150WithSplit() {
+        val s = Sim(AccelTimer(), stepNs)
+        s.still(1.0)
+        var t = 0.0
+        var v = 0.0
+        while (v < 170 / 3.6 && s.finished == null) { s.feed(v, 8.0, false); t += 0.01; v = 8.0 * t }
+        val run = s.finished
+        assertNotNull("al llegar a 150 km/h la corrida termina", run)
+        assertEquals(150, run!!.splits.last().toKmh)
+        assertEquals(15, run.splits.size)
+        assertEquals(150 / 3.6 / 8.0 * 1000, run.splits.last().timeMs.toDouble(), 15.0)
+        assertTrue(v < 151 / 3.6 + 0.1)
+        assertNull(s.timer.current)
+    }
 }

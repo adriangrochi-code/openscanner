@@ -1,5 +1,7 @@
 package com.tisma.kart.record
 
+import com.tisma.kart.accel.AccelRun
+import com.tisma.kart.laps.LapState
 import com.tisma.scanner.ins.InsState
 import com.tisma.scanner.ins.MahonyFilter
 import com.tisma.scanner.ins.Vec3
@@ -18,6 +20,11 @@ data class LiveState(
     val stillReady: Boolean,         // INS nivelado y montaje listo (mount.isReady)
     val headingAligned: Boolean,
     val missingSensors: List<String>, val diskFull: Boolean,
+    val laps: LapState? = null,      // null sin línea de meta (todavía)
+    val finishLineSet: Boolean = false,  // línea guardada o marcada (false: ninguna o la automática)
+    val accel: AccelRun? = null,     // en curso, o la última durante [ACCEL_SHOW_NS]
+    val bestAccel: Map<Int, Long> = emptyMap(),  // km/h -> mejor tiempo (ms) de la sesión
+    val finishLineMark: FinishLineMark = FinishLineMark.Idle,
 ) {
     companion object {
         val IDLE = LiveState(
@@ -37,6 +44,19 @@ sealed interface GpsStatus {
     data class Ok(val hz: Double, val accM: Double) : GpsStatus
     /** Hubo fixes, pero ninguno en los últimos 2 s. */
     object Lost : GpsStatus { override fun toString() = "Lost" }
+}
+
+/** Estado de «estoy en la línea de meta» ([RecordingService.markFinishLine]). */
+enum class FinishLineMark {
+    Idle,
+    /** Juntando 5 s de fixes con el kart quieto. */
+    Measuring,
+    /** Línea guardada para esta pista (y en uso si se graba). */
+    Saved,
+    /** Sin permiso, GPS apagado o menos de 5 fixes quieto: no se marcó. */
+    NoGps,
+    /** No se pudo escribir tracks.json (la línea igual se usa si se graba). */
+    SaveFailed,
 }
 
 /** Canal entre el servicio (publica) y la interfaz (observa). */
@@ -70,10 +90,35 @@ data class LiveInputs(
     val headingAligned: Boolean = false,
     val missingSensors: List<String> = emptyList(),
     val diskFull: Boolean = false,
+    val laps: LapState? = null,
+    val finishLineSet: Boolean = false,
+    /** [com.tisma.kart.accel.AccelTimer.current]. */
+    val accelCurrent: AccelRun? = null,
+    /** Última corrida terminada y su instante de fin (mismo reloj que [nowNs]). */
+    val lastAccel: AccelRun? = null,
+    val lastAccelEndNs: Long? = null,
+    val bestAccel: Map<Int, Long> = emptyMap(),
+    val finishLineMark: FinishLineMark = FinishLineMark.Idle,
 )
 
 /** Ventana para medir la frecuencia de fixes y decidir si el GNSS se perdió. */
 const val GPS_WINDOW_NS = 2_000_000_000L
+
+/** Cuánto se sigue mostrando la última corrida de aceleración terminada. */
+const val ACCEL_SHOW_NS = 10_000_000_000L
+
+/**
+ * Aceleración lineal (m/s², sin gravedad ni sesgo) proyectada en adelante y a la izquierda del vehículo;
+ * null sin INS nivelado, sin montaje listo o sin acelerómetro (antes no se sabe dónde está "adelante").
+ */
+fun linearAccelFwdLeft(ins: InsState?, mountReady: Boolean, accelBody: Vec3?, accelBias: Vec3,
+                       forwardBody: Vec3, leftBody: Vec3): Pair<Double, Double>? {
+    if (ins == null || !mountReady || accelBody == null) return null
+    // La orientación rota del teléfono al mundo: la gravedad en el teléfono es la inversa.
+    val gravityBody = ins.orientation.conj().rotate(Vec3(0.0, 0.0, MahonyFilter.GRAVITY))
+    val linear = accelBody - accelBias - gravityBody
+    return Pair(linear dot forwardBody, linear dot leftBody)
+}
 
 /** Lógica pura (sin android.*) que convierte las entradas en lo que se muestra. */
 fun liveStateOf(i: LiveInputs): LiveState {
@@ -85,15 +130,12 @@ fun liveStateOf(i: LiveInputs): LiveState {
         else -> GpsStatus.Searching
     }
     val ins = i.ins
-    // G sólo con el montaje listo: antes no se sabe dónde está "adelante".
-    var lat = 0.0; var lon = 0.0
-    if (ins != null && i.mountReady && i.accelBody != null) {
-        // La orientación rota del teléfono al mundo: la gravedad en el teléfono es la inversa.
-        val gravityBody = ins.orientation.conj().rotate(Vec3(0.0, 0.0, MahonyFilter.GRAVITY))
-        val linear = i.accelBody - i.accelBias - gravityBody
-        lon = (linear dot i.forwardBody) / MahonyFilter.GRAVITY
-        lat = (linear dot i.leftBody) / MahonyFilter.GRAVITY
-    }
+    val fl = linearAccelFwdLeft(ins, i.mountReady, i.accelBody, i.accelBias, i.forwardBody, i.leftBody)
+    val lon = (fl?.first ?: 0.0) / MahonyFilter.GRAVITY
+    val lat = (fl?.second ?: 0.0) / MahonyFilter.GRAVITY
+    val lastEnd = i.lastAccelEndNs
+    val accel = i.accelCurrent
+        ?: i.lastAccel?.takeIf { lastEnd != null && i.nowNs - lastEnd < ACCEL_SHOW_NS }
     return LiveState(
         recording = i.recording, sessionDir = i.sessionDir,
         elapsedMs = ((i.nowNs - i.startedNs) / 1_000_000).coerceAtLeast(0),
@@ -102,6 +144,8 @@ fun liveStateOf(i: LiveInputs): LiveState {
         lateralG = lat, longitudinalG = lon,
         stillReady = ins != null && i.mountReady,
         headingAligned = i.headingAligned, missingSensors = i.missingSensors, diskFull = i.diskFull,
+        laps = i.laps, finishLineSet = i.finishLineSet, accel = accel, bestAccel = i.bestAccel,
+        finishLineMark = i.finishLineMark,
     )
 }
 

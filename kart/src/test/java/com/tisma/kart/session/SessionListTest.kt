@@ -69,6 +69,21 @@ class SessionListTest {
         assertEquals(emptyList<SessionSummary>(), listSessions(File(tmp.root, "no-existe")))
     }
 
+    @Test fun resumenConMejorVueltaYCantidad() {
+        val root = tmp.newFolder("conVueltas")
+        val d = File(root, "20261130-100000").apply { mkdirs() }
+        SessionWriter(d).use { w ->
+            w.lap(LapRow(1, 0, 61_000_000_000, 61_000, null, null, null))
+            w.lap(LapRow(2, 61_000_000_000, 120_500_000_000, 59_500, 19_000, 20_000, 20_500))
+        }
+        File(root, "20261130-110000").mkdirs()
+        val list = listSessions(root)
+        assertEquals(0, list[0].lapCount)
+        assertNull(list[0].bestLapMs)
+        assertEquals(2, list[1].lapCount)
+        assertEquals(59_500L, list[1].bestLapMs)
+    }
+
     @Test fun zipConTodosLosArchivosDeLaCarpeta() {
         val d = tmp.newFolder("20261130-120000")
         File(d, "imu.csv").writeText("a,b\n1,2\n")

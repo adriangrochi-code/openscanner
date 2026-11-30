@@ -156,4 +156,42 @@ class SessionRoundTripTest {
         assertEquals(first, SessionReader(dir).meta())
         assertFalse(File(dir, "meta.json.tmp").exists())
     }
+
+    @Test fun lapsAndAccelRoundTripWithTruncatedLastLine() {
+        val dir = tmp.newFolder("la")
+        val laps = listOf(
+            LapRow(1, 10_000_000_000, 70_123_000_000, 60_123, 20_000, 20_100, 20_023),
+            LapRow(2, 70_123_000_000, 129_999_000_000, 59_876, null, null, null),
+            LapRow(3, 129_999_000_000, 190_000_000_000, 60_001, 19_999, 20_001, 20_001),
+        )
+        val accel = listOf(
+            AccelRow(5_000_000_000, 10, 694, 1.25, 180.5),
+            AccelRow(5_000_000_000, 100, 6_944, 1.25, 180.5),
+            AccelRow(300_000_000_000, 10, 701, null, 99.0),
+        )
+        SessionWriter(dir).use { w -> laps.forEach(w::lap); accel.forEach(w::accel) }
+        val r = SessionReader(dir)
+        assertEquals(laps, r.laps().toList())
+        assertEquals(accel, r.accel().toList())
+        assertEquals(SessionFormat.LAPS_HEADER, File(dir, SessionFormat.LAPS_FILE).readLines().first())
+        assertEquals(SessionFormat.ACCEL_HEADER, File(dir, SessionFormat.ACCEL_FILE).readLines().first())
+        // Cierre brusco a mitad de la última línea: se descarta sólo ésa.
+        for (name in listOf(SessionFormat.LAPS_FILE, SessionFormat.ACCEL_FILE)) {
+            val f = File(dir, name)
+            val b = f.readBytes()
+            f.writeBytes(b.copyOf(b.size - 4))
+        }
+        assertEquals(laps.take(2), r.laps().toList())
+        assertEquals(accel.take(2), r.accel().toList())
+    }
+
+    @Test fun lapAndAccelRowsFromTimers() {
+        val lap = com.tisma.kart.laps.Lap(4, 1_000_000_000, 61_500_000_000)
+        assertEquals(LapRow(4, 1_000_000_000, 61_500_000_000, 60_500, 20_000, 20_000, 20_500),
+            lapRow(lap, listOf(20_000L, 20_000L, 20_500L)))
+        assertEquals(LapRow(4, 1_000_000_000, 61_500_000_000, 60_500, null, null, null), lapRow(lap, null))
+        val run = com.tisma.kart.accel.AccelRun(7, listOf(com.tisma.kart.accel.AccelSplit(10, 700),
+            com.tisma.kart.accel.AccelSplit(20, 1_400)), 25.0, -0.5, 30.0)
+        assertEquals(listOf(AccelRow(7, 10, 700, -0.5, 30.0), AccelRow(7, 20, 1_400, -0.5, 30.0)), accelRows(run))
+    }
 }

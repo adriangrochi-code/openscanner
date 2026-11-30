@@ -16,7 +16,8 @@ data class AccelRun(
  *
  * - Se arma tras ≥ 0,5 s con `stationary`. Una arrancada sin haber estado armado (ya en movimiento) no se mide.
  * - t0 = primer instante con aceleración longitudinal > 0,5 m/s² que desemboca en velocidad > 0,3 m/s (sin rollout);
- *   si la aceleración cae antes de moverse (vibración), no hay corrida.
+ *   si la aceleración cae antes de moverse (vibración), no hay corrida. Si ese instante tiene más de 1 s cuando
+ *   la velocidad pasa de 0,3 m/s (empujón o pendiente parado), tampoco: hay que volver a pararse.
  * - Cada umbral (10, 20 … 150 km/h) se interpola linealmente entre las dos muestras que lo cruzan.
  * - Termina cuando la velocidad lleva 1 s sin superar su máximo, o al llegar a 150 km/h.
  * - Sólo se devuelve si llegó a 10 km/h.
@@ -73,7 +74,8 @@ class AccelTimer {
             candidateNs = null; candidateAlt = null
         }
         if (speed > START_SPEED_MPS) {
-            val c = candidateNs
+            // Una candidata de más de 1 s no es una arrancada (empujón, pendiente parado): no se fecha t0 hacia atrás.
+            val c = candidateNs?.takeIf { tNs - it <= MAX_CANDIDATE_AGE_NS }
             if (c != null) {
                 startRun(c, candidateAlt ?: altM, tNs, speed, altM)
             } else {
@@ -151,6 +153,8 @@ class AccelTimer {
     companion object {
         const val ARM_NS = 500_000_000L
         const val PLATEAU_NS = 1_000_000_000L
+        /** Antigüedad máxima de la candidata a t0 cuando la velocidad pasa de 0,3 m/s. */
+        const val MAX_CANDIDATE_AGE_NS = 1_000_000_000L
         const val START_ACCEL_MPS2 = 0.5
         const val START_SPEED_MPS = 0.3
         const val STEP_KMH = 10

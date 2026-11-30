@@ -17,22 +17,39 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import com.tisma.kart.MainActivity
+import com.tisma.kart.accel.AccelRun
+import com.tisma.kart.accel.AccelTimer
+import com.tisma.kart.laps.FinishLines
+import com.tisma.kart.laps.Lap
+import com.tisma.kart.laps.LapSession
+import com.tisma.kart.laps.PositionSource
+import com.tisma.kart.laps.TrackStore
+import com.tisma.kart.session.FixRow
 import com.tisma.kart.session.SessionFormat
 import com.tisma.kart.session.SessionMeta
 import com.tisma.kart.session.SessionWriter
+import com.tisma.kart.session.accelRows
+import com.tisma.kart.session.lapRow
 import com.tisma.scanner.ins.StrapdownIns
 import com.tisma.scanner.ins.Vec3
 import com.tisma.scanner.ins.VehicleOptions
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.util.Date
 import java.util.Locale
+import kotlin.math.atan2
+import kotlin.math.hypot
 
 /**
  * Servicio en primer plano que graba una sesión: sensores, GNSS (fixes y crudo) e INS en vivo.
  * Sigue grabando con la pantalla bloqueada o la app en segundo plano (PARTIAL_WAKE_LOCK).
  * Publica el estado en [LiveStateBus] a ~10 Hz.
+ *
+ * Vueltas y aceleración: a ~50 Hz (hilo principal) le pasa a [LapSession] y [AccelTimer] la posición del INS si
+ * está alineado con el GPS (sigue bajo un techo) o, si no, cada fix nuevo del GPS; los resultados van a laps.csv
+ * y accel.csv. [markFinishLine] marca la línea de meta, grabando o no.
  */
 class RecordingService : Service() {
 
@@ -45,6 +62,31 @@ class RecordingService : Service() {
     private var sessionDir: File? = null
     private var startedNs = 0L
     private var lastGps: GpsStatus = GpsStatus.Searching
+
+    private val trackStore by lazy { TrackStore(File(filesDir, TRACKS_FILE)) }
+    private var lapSession: LapSession? = null
+    private var accelTimer: AccelTimer? = null
+    private var lastAccel: AccelRun? = null
+    private var lastAccelEndNs: Long? = null
+    /** Última muestra del INS y último fix ya pasados a los cronómetros. */
+    private var lastInsFedNs = Long.MIN_VALUE
+    private var lastFixFedNs = Long.MIN_VALUE
+
+    private var markState = FinishLineMark.Idle
+    private var marking = false
+    private var markStartId = 0
+    /** GNSS propio de la marca cuando no se graba. */
+    private var markGnss: GnssSource? = null
+    private var markSource: GnssSource? = null
+    private val markFixes = ArrayList<FixRow>()
+    private val finishMark = Runnable { finishMark() }
+
+    private val fast = object : Runnable {
+        override fun run() {
+            feedTimers()
+            if (writer != null) main.postDelayed(this, FAST_MS)
+        }
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -60,12 +102,17 @@ class RecordingService : Service() {
             ACTION_START -> if (writer == null) startRecording()
             // stopSelf(startId): si después llegó otro START, no se lo cancela.
             ACTION_STOP -> { stopRecording(); stopSelf(startId) }
+            ACTION_MARK -> startMark(startId)
             else -> stopSelf(startId)   // reinicio del sistema sin intención: no se inventa una sesión
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        if (marking) {
+            main.removeCallbacks(finishMark)
+            endMark(FinishLineMark.Idle)
+        }
         stopRecording()
         super.onDestroy()
     }
@@ -93,7 +140,16 @@ class RecordingService : Service() {
         ))
         // Searching: ni el primer fix ni un GPS apagado al empezar generan gps_back/gps_lost.
         lastGps = GpsStatus.Searching
+        lapSession = LapSession(
+            // Línea guardada más cercana al primer fix; un tracks.json ilegible es "sin línea".
+            nearest = { lat, lon -> runCatching { trackStore.nearest(lat, lon) }.getOrNull() },
+            onEvent = { t, e, d -> w.event(t, e, d) },
+        )
+        accelTimer = AccelTimer()
+        lastAccel = null; lastAccelEndNs = null
+        lastInsFedNs = Long.MIN_VALUE; lastFixFedNs = Long.MIN_VALUE
         main.post(tick)
+        main.post(fast)
     }
 
     /** Detiene las fuentes y cierra los archivos. Idempotente. */
@@ -102,6 +158,7 @@ class RecordingService : Service() {
         writer = null
         activeWriter = null
         main.removeCallbacks(tick)
+        main.removeCallbacks(fast)
         sensors?.stop(); gnss?.stop()
         w.event(SystemClock.elapsedRealtimeNanos(), "stop")   // tras un fallo de disco no se escribe (y no lanza)
         w.close()
@@ -109,6 +166,7 @@ class RecordingService : Service() {
         wakeLock = null
         LiveStateBus.publish(LiveStateBus.state.value.copy(recording = false, diskFull = diskFull || w.failed))
         sensors = null; gnss = null; ins = null
+        lapSession = null; accelTimer = null
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
@@ -133,12 +191,106 @@ class RecordingService : Service() {
                 forwardBody = mount?.forwardBody ?: Vec3.ZERO, leftBody = mount?.leftBody ?: Vec3.ZERO,
                 accelBody = s.accelSmooth, accelBias = nav.accelBias(), headingAligned = nav.headingAligned,
                 missingSensors = s.missing, diskFull = false,
+                laps = lapSession?.state(now), finishLineSet = lapSession?.finishLineSet ?: false,
+                accelCurrent = accelTimer?.current, lastAccel = lastAccel, lastAccelEndNs = lastAccelEndNs,
+                bestAccel = accelTimer?.best ?: emptyMap(), finishLineMark = markState,
             )
         }
         val state = liveStateOf(inputs)
         gpsEvent(lastGps, state.gpsStatus)?.let { w.event(now, it) }
         lastGps = state.gpsStatus
         LiveStateBus.publish(state)
+    }
+
+    /**
+     * Un paso de los cronómetros: la muestra nueva del INS (aceleración siempre; vuelta si está alineado) o, sin
+     * INS alineado, el fix nuevo del GPS. [LapSession] descarta lo que no sea más nuevo que lo ya recibido y
+     * re-siembra al cambiar de fuente.
+     */
+    private fun feedTimers() {
+        val w = writer ?: return
+        val g = gnss ?: return; val nav = ins ?: return; val s = sensors ?: return
+        val laps = lapSession ?: return; val acc = accelTimer ?: return
+        val snap = synchronized(nav) {
+            val mount = nav.mount
+            val st = nav.latest()
+            InsSnap(
+                st, nav.geo, nav.headingAligned, nav.declinationDeg, g.insOrigin.offset,
+                linearAccelFwdLeft(st, mount?.isReady ?: false, s.accelSmooth, nav.accelBias(),
+                    mount?.forwardBody ?: Vec3.ZERO, mount?.leftBody ?: Vec3.ZERO),
+            )
+        }
+        val st = snap.state
+        val insSpeed = st?.let { hypot(it.velocity.x, it.velocity.y) }
+        val geo = snap.geo; val origin = snap.origin
+        if (st != null && insSpeed != null && st.timestampNs > lastInsFedNs) {
+            lastInsFedNs = st.timestampNs
+            val alt = if (geo != null && origin != null) geo.alt0 + (st.position.z - origin.z) else null
+            acc.onSample(st.timestampNs, insSpeed, snap.fwdLeft?.first ?: 0.0, st.stationary, alt)?.let { run ->
+                accelRows(run).forEach(w::accel)
+                lastAccel = run; lastAccelEndNs = st.timestampNs
+            }
+            if (snap.aligned && geo != null && origin != null) {
+                val (lat, lon) = insLatLon(st.position, origin, geo, snap.declinationDeg)
+                val (ve, vn) = insToEnu(st.velocity, snap.declinationDeg)
+                val heading = if (insSpeed > HEADING_MIN_SPEED_MPS) Math.toDegrees(atan2(ve, vn)) else null
+                laps.onPosition(st.timestampNs, PositionSource.INS, lat, lon, insSpeed, heading)?.let { writeLap(w, laps, it) }
+            }
+        }
+        if (snap.aligned && geo != null && origin != null && st != null) return
+        val f = g.lastFix ?: return
+        if (f.tNs <= lastFixFedNs) return
+        lastFixFedNs = f.tNs
+        // Antes de alinear el INS no fusiona la velocidad horizontal del GPS: manda el Doppler del fix.
+        val speed = f.speedMps ?: insSpeed ?: 0.0
+        laps.onPosition(f.tNs, PositionSource.GPS, f.lat, f.lon, speed, f.bearingDeg)?.let { writeLap(w, laps, it) }
+    }
+
+    private class InsSnap(
+        val state: com.tisma.scanner.ins.InsState?, val geo: com.tisma.scanner.ins.GeoReference?,
+        val aligned: Boolean, val declinationDeg: Double, val origin: Vec3?, val fwdLeft: Pair<Double, Double>?,
+    )
+
+    private fun writeLap(w: SessionWriter, laps: LapSession, lap: Lap) = w.lap(lapRow(lap, laps.sectorTimesMs(lap.number)))
+
+    /** «Estoy en la línea de meta»: 5 s de fixes con el kart quieto. Sin grabar, arranca un GNSS sólo para eso. */
+    private fun startMark(startId: Int) {
+        markStartId = startId          // el último pedido: al terminar se para con éste (stopSelf(startId))
+        if (marking) return
+        marking = true
+        markFixes.clear()
+        val src = gnss ?: GnssSource(this, null, null).also { it.start(); markGnss = it }
+        markSource = src
+        if (!src.locationPermission || !src.gpsEnabled) { endMark(FinishLineMark.NoGps); return }
+        src.fixListener = { f -> main.post { if (marking) markFixes += f } }
+        setMark(FinishLineMark.Measuring)
+        main.postDelayed(finishMark, MARK_MS)
+    }
+
+    private fun finishMark() {
+        if (!marking) return
+        val still = markFixes.filter { (it.speedMps ?: 0.0) < MARK_STILL_MPS }.map { it.lat to it.lon }
+        val line = FinishLines.fromStandingFixes(still)
+        if (line == null) { endMark(FinishLineMark.NoGps); return }
+        val saved = try { trackStore.save(line); true } catch (e: IOException) { false }
+        lapSession?.setLine(SystemClock.elapsedRealtimeNanos(), line)
+        endMark(if (saved) FinishLineMark.Saved else FinishLineMark.SaveFailed, lineSet = true)
+    }
+
+    private fun endMark(result: FinishLineMark, lineSet: Boolean = false) {
+        marking = false
+        markSource?.fixListener = null
+        markSource = null
+        markGnss?.stop()
+        markGnss = null
+        setMark(result, lineSet)
+        if (writer == null) stopSelf(markStartId)
+    }
+
+    private fun setMark(m: FinishLineMark, lineSet: Boolean = false) {
+        markState = m
+        val cur = LiveStateBus.state.value
+        LiveStateBus.publish(cur.copy(finishLineMark = m, finishLineSet = cur.finishLineSet || lineSet))
     }
 
     private fun goForeground() {
@@ -178,6 +330,14 @@ class RecordingService : Service() {
     companion object {
         const val ACTION_START = "com.tisma.kart.record.START"
         const val ACTION_STOP = "com.tisma.kart.record.STOP"
+        const val ACTION_MARK = "com.tisma.kart.record.MARK"
+        /** Líneas de meta guardadas (en los archivos internos de la app). */
+        const val TRACKS_FILE = "tracks.json"
+        private const val FAST_MS = 20L                // ~50 Hz para los cronómetros
+        private const val HEADING_MIN_SPEED_MPS = 1.0
+        private const val MARK_MS = 5_000L
+        /** Un fix cuenta como "quieto" para marcar la línea por debajo de esta velocidad. */
+        private const val MARK_STILL_MPS = 1.0
         private const val CHANNEL = "recording"
         private const val NOTIFICATION_ID = 1
         private const val TICK_MS = 100L
@@ -204,5 +364,13 @@ class RecordingService : Service() {
 
         fun stop(context: Context) = context.startService(
             Intent(context, RecordingService::class.java).setAction(ACTION_STOP))
+
+        /**
+         * «Estoy en la línea de meta» (desde la grilla, con la app al frente): junta 5 s de fixes con el kart
+         * quieto, guarda la línea en tracks.json y, si se graba, la usa en la sesión. El resultado llega en
+         * [LiveState.finishLineMark].
+         */
+        fun markFinishLine(context: Context) = context.startService(
+            Intent(context, RecordingService::class.java).setAction(ACTION_MARK))
     }
 }

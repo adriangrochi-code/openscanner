@@ -12,6 +12,7 @@ import java.util.zip.ZipOutputStream
 /** Resumen de una sesión para la lista de «Sesiones». */
 data class SessionSummary(
     val dir: File, val name: String, val dateMillis: Long, val durationMs: Long?, val sizeBytes: Long,
+    val bestLapMs: Long? = null, val lapCount: Int = 0,
 )
 
 /**
@@ -62,11 +63,13 @@ fun listSessions(root: File): List<SessionSummary> {
         val times = files.map { it.lastModified() }
         // Respaldo sin `stop`: del primer al último archivo tocado (meta.json se escribe al empezar).
         val fallback = if (times.size >= 2) times.max() - times.min() else null
+        val laps = SessionReader(d).laps().toList()
         SessionSummary(
             dir = d, name = d.name,
             dateMillis = sessionDateMillis(d.name) ?: d.lastModified(),
             durationMs = durationMs(SessionReader(d).events().toList(), fallback),
             sizeBytes = files.sumOf { it.length() },
+            bestLapMs = laps.minOfOrNull { it.timeMs }, lapCount = laps.size,
         )
     }.sortedWith(compareByDescending<SessionSummary> { it.dateMillis }.thenByDescending { it.name })
 }

@@ -19,12 +19,21 @@ class SessionReader(private val dir: File) {
 
     fun events(): Sequence<EventRow> = rows(SessionFormat.EVENTS_FILE, 3) { f -> EventRow(f[0].toLong(), f[1], f[2]) }
 
+    fun laps(): Sequence<LapRow> = rows(SessionFormat.LAPS_FILE, 7) { f ->
+        LapRow(f[0].toInt(), f[1].toLong(), f[2].toLong(), f[3].toLong(), l(f[4]), l(f[5]), l(f[6]))
+    }
+
+    fun accel(): Sequence<AccelRow> = rows(SessionFormat.ACCEL_FILE, 5) { f ->
+        AccelRow(f[0].toLong(), f[1].toInt(), f[2].toLong(), d(f[3]), f[4].toDouble())
+    }
+
     fun meta(): SessionMeta? {
         val f = File(dir, SessionFormat.META_FILE)
         return if (f.isFile) MetaJson.read(f.readText(Charsets.UTF_8)) else null
     }
 
     private fun d(s: String): Double? = if (s.isEmpty()) null else s.toDouble()
+    private fun l(s: String): Long? = if (s.isEmpty()) null else s.toLong()
 
     private fun <T> rows(name: String, columns: Int, parse: (List<String>) -> T): Sequence<T> = sequence {
         val file = File(dir, name)

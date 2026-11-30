@@ -1,5 +1,9 @@
 package com.tisma.kart.record
 
+import com.tisma.kart.accel.AccelRun
+import com.tisma.kart.accel.AccelSplit
+import com.tisma.kart.laps.Lap
+import com.tisma.kart.laps.LapState
 import com.tisma.scanner.ins.InsState
 import com.tisma.scanner.ins.Quat
 import com.tisma.scanner.ins.Vec3
@@ -119,5 +123,39 @@ class LiveStateTest {
         assertNull(gpsEvent(GpsStatus.Searching, ok))   // primer fix: no es "vuelta"
         assertNull(gpsEvent(ok, GpsStatus.Ok(9.0, 3.0)))
         assertEquals("gps_lost", gpsEvent(ok, GpsStatus.Off))   // GPS apagado a mitad de sesión
+    }
+
+    @Test fun liveStateCarriesLaps() {
+        val laps = LapState(
+            lapNumber = 3, currentLapMs = 12_000, lastLapMs = 61_234, bestLapMs = 60_100, deltaMs = -150,
+            laps = listOf(Lap(1, 0, 60_100_000_000), Lap(2, 60_100_000_000, 121_334_000_000)),
+            sectors = emptyList(), idealLapMs = 59_900,
+        )
+        val st = liveStateOf(inputs(s).copy(laps = laps, finishLineSet = true))
+        assertEquals(laps, st.laps)
+        assertTrue(st.finishLineSet)
+        assertNull(liveStateOf(inputs(s)).laps)
+        assertFalse(liveStateOf(inputs(s)).finishLineSet)
+    }
+
+    private fun run(start: Long, vararg splits: Pair<Int, Long>) =
+        AccelRun(start, splits.map { AccelSplit(it.first, it.second) }, 100.0, null, 120.0)
+
+    @Test fun accelShowsCurrentThenLastForTenSeconds() {
+        val cur = run(5 * s, 10 to 700L)
+        val last = run(1 * s, 10 to 690L, 100 to 6_900L)
+        val best = mapOf(10 to 690L, 100 to 6_900L)
+        // En curso: manda la corrida en curso.
+        assertEquals(cur, liveStateOf(inputs(6 * s).copy(accelCurrent = cur, lastAccel = last, lastAccelEndNs = 5 * s)).accel)
+        // Terminada hace 9,9 s: se sigue mostrando; a los 10 s ya no.
+        val after = inputs(0).copy(lastAccel = last, lastAccelEndNs = 8 * s, bestAccel = best)
+        assertEquals(last, liveStateOf(after.copy(nowNs = 8 * s + 9_900_000_000L)).accel)
+        assertNull(liveStateOf(after.copy(nowNs = 18 * s)).accel)
+        assertEquals(best, liveStateOf(after.copy(nowNs = 18 * s)).bestAccel)
+    }
+
+    @Test fun finishLineMarkIsPublished() {
+        assertEquals(FinishLineMark.Idle, liveStateOf(inputs(s)).finishLineMark)
+        assertEquals(FinishLineMark.Measuring, liveStateOf(inputs(s).copy(finishLineMark = FinishLineMark.Measuring)).finishLineMark)
     }
 }

@@ -60,6 +60,18 @@ class SessionWriter(
     @Synchronized fun event(tNs: Long, event: String, detail: String = "") =
         line(SessionFormat.EVENTS_FILE, SessionFormat.EVENTS_HEADER, "$tNs,${clean(event)},${clean(detail)}")
 
+    @Synchronized fun lap(r: LapRow) = line(
+        SessionFormat.LAPS_FILE, SessionFormat.LAPS_HEADER,
+        listOf(r.lap.toString(), r.startNs.toString(), r.endNs.toString(), r.timeMs.toString(),
+            s(r.s1Ms), s(r.s2Ms), s(r.s3Ms)).joinToString(","),
+    )
+
+    @Synchronized fun accel(r: AccelRow) = line(
+        SessionFormat.ACCEL_FILE, SessionFormat.ACCEL_HEADER,
+        listOf(r.startNs.toString(), r.toKmh.toString(), r.timeMs.toString(), s(r.altDeltaM), r.distanceM.toString())
+            .joinToString(","),
+    )
+
     /** Escribe `meta.json` entero (se puede llamar al empezar y de nuevo al cerrar). */
     @Synchronized fun meta(m: SessionMeta) {
         if (failed || closed) return

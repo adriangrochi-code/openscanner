@@ -69,7 +69,19 @@ class LapTimer(line: FinishLine, private val frame: LocalFrame = LocalFrame(line
     private val recent = ArrayDeque<OdoPoint>()
 
     /** Devuelve la vuelta cerrada, si esta posición cerró una. */
-    fun onPosition(tNs: Long, p: P2, speedMps: Double, headingDeg: Double?): Lap? {
+    fun onPosition(tNs: Long, p: P2, speedMps: Double, headingDeg: Double?): Lap? =
+        step(tNs, p, speedMps, headingDeg, detect = true)
+
+    /**
+     * Toma esta posición como la anterior sin buscar un cruce en el tramo que llega a ella: para un cambio de
+     * fuente (GPS ↔ INS), cuyo salto de posición no es movimiento. La distancia se sigue integrando con la
+     * velocidad (no salta) y las posiciones guardadas para aprender el rumbo se descartan.
+     */
+    fun reseed(tNs: Long, p: P2, speedMps: Double) {
+        step(tNs, p, speedMps, null, detect = false)
+    }
+
+    private fun step(tNs: Long, p: P2, speedMps: Double, headingDeg: Double?, detect: Boolean): Lap? {
         val pr = prev
         if (pr != null && tNs <= pr.tNs) return null   // fuera de orden o repetido
         prev = Fix(tNs, p, speedMps)
@@ -81,10 +93,11 @@ class LapTimer(line: FinishLine, private val frame: LocalFrame = LocalFrame(line
         val dtNs = tNs - pr.tNs
         val incM = (pr.speedMps + speedMps) / 2.0 * dtNs / 1e9
         odoM += incM
+        if (!detect) recent.clear()
         remember(p)
-        if (line.headingDeg == null) learnHeading(p, speedMps, headingDeg)
+        if (detect && line.headingDeg == null) learnHeading(p, speedMps, headingDeg)
 
-        val f = crossingFraction(pr.p, p)
+        val f = if (detect) crossingFraction(pr.p, p) else null
         if (f != null) {
             val crossNs = pr.tNs + (f * dtNs).roundToLong()
             val speedAtCross = pr.speedMps + f * (speedMps - pr.speedMps)
