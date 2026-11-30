@@ -2,6 +2,7 @@ package com.tisma.kart
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.location.Location
 import android.location.LocationManager
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -9,6 +10,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -52,7 +54,6 @@ import com.tisma.kart.hud.LocationAccess
 import com.tisma.kart.hud.hudModelOf
 import com.tisma.kart.hud.locationAccess
 import com.tisma.kart.laps.TrackStore
-import com.tisma.kart.record.FinishLineMark
 import com.tisma.kart.record.LiveState
 import com.tisma.kart.record.LiveStateBus
 import com.tisma.kart.record.RecordingService
@@ -115,6 +116,8 @@ class MainActivity : ComponentActivity() {
     private var sawRecording = false
     /** Parada del servicio pendiente hasta que el video cierre (para que `video_stop` quede en events.csv). */
     private var pendingServiceStop: Runnable? = null
+    /** Ubicación fresca pedida desde la grilla ([requestGridFix]). */
+    private var gridFix by mutableStateOf<Location?>(null)
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         refreshPermissions()
@@ -261,11 +264,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * ¿Hay una línea guardada a ≤ 2 km de la última ubicación conocida? Sin ubicación conocida o sin permiso, no
+     * ¿Hay una línea guardada a ≤ 2 km de la ubicación más reciente ([fresh], de [requestGridFix], o la última conocida)? Sin ubicación o sin permiso, no
      * (la grilla dice «automática»). Lee tracks.json: fuera del hilo principal.
      */
     @SuppressLint("MissingPermission")
-    private fun savedFinishLineNearby(): Boolean {
+    private fun savedFinishLineNearby(fresh: Location?): Boolean {
         if (location == LocationAccess.NONE) return false
         val lm = getSystemService(LocationManager::class.java) ?: return false
         val providers = buildList {
@@ -273,11 +276,25 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= 31) add(LocationManager.FUSED_PROVIDER)
             add(LocationManager.NETWORK_PROVIDER)
         }
-        val last = providers.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
-            .maxByOrNull { it.elapsedRealtimeNanos } ?: return false
+        val known = providers.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
+        val last = (known + listOfNotNull(fresh)).maxByOrNull { it.elapsedRealtimeNanos } ?: return false
         return runCatching {
             TrackStore(File(filesDir, RecordingService.TRACKS_FILE)).nearest(last.latitude, last.longitude) != null
         }.getOrDefault(false)
+    }
+
+    /**
+     * Pide una ubicación fresca mientras se ve la grilla (sin grabar el GPS está apagado y la última conocida puede ser
+     * de otro lugar): al llegar, [gridFix] cambia y la grilla vuelve a mirar si hay una línea guardada cerca.
+     */
+    @SuppressLint("MissingPermission")
+    private fun requestGridFix(): CancellationSignal? {
+        if (location == LocationAccess.NONE) return null
+        val lm = getSystemService(LocationManager::class.java) ?: return null
+        val provider = if (location == LocationAccess.PRECISE) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER
+        val cancel = CancellationSignal()
+        runCatching { lm.getCurrentLocation(provider, cancel, mainExecutor) { loc -> if (loc != null) gridFix = loc } }
+        return cancel
     }
 
     /** «Compartir»: el zip se arma en el alcance de la actividad (sigue aunque se cambie de pantalla). */
@@ -352,11 +369,18 @@ class MainActivity : ComponentActivity() {
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             onDispose { }
         }
-        // «Línea de meta: guardada / automática» de la grilla: la guardada más cercana a la última ubicación conocida.
-        LaunchedEffect(screen, location, live.finishLineMark) {
+        // En la grilla se pide una ubicación fresca (al entrar o al cambiar el permiso).
+        DisposableEffect(screen, location) {
+            val cancel = if (screen == Screen.GRID) requestGridFix() else null
+            onDispose { cancel?.cancel() }
+        }
+        // «Línea de meta: guardada / automática» de la grilla: la guardada más cercana a la ubicación más reciente.
+        // Se vuelve a mirar al mostrar la grilla, al llegar una ubicación nueva y tras marcar (no queda fija: en otro
+        // circuito vuelve a «automática»).
+        LaunchedEffect(screen, location, live.finishLineMark, gridFix) {
             if (screen != Screen.GRID) return@LaunchedEffect
-            if (live.finishLineMark == FinishLineMark.Saved) { finishLineSaved = true; return@LaunchedEffect }
-            finishLineSaved = withContext(Dispatchers.IO) { savedFinishLineNearby() }
+            val fresh = gridFix
+            finishLineSaved = withContext(Dispatchers.IO) { savedFinishLineNearby(fresh) }
         }
         BackHandler(enabled = screen != Screen.GRID) {
             // En el HUD «atrás» no hace nada: se para con PARAR (mantener pulsado).
