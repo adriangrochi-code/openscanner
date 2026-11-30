@@ -42,6 +42,22 @@ class TrackStoreTest {
         assertEquals(1, Regex("\"lat\"").findAll(f.readText()).count())
     }
 
+    @Test fun twoTracks300mApartAreKeptApart() {
+        // Dos circuitos vecinos (p. ej. pista larga y pista de alquiler del mismo predio): no se pisan.
+        val f = File(tmp.root, "tracks.json")
+        val (aLat, aLon) = at(0.0, 0.0)
+        val (bLat, bLon) = at(300.0, 0.0)
+        TrackStore(f).save(FinishLine(aLat, aLon, 10.0))
+        TrackStore(f).save(FinishLine(bLat, bLon, 200.0))
+        assertEquals(FinishLine(aLat, aLon, 10.0), TrackStore(f).nearest(aLat, aLon))
+        assertEquals(FinishLine(bLat, bLon, 200.0), TrackStore(f).nearest(bLat, bLon))
+        // A menos de 150 m sí es el mismo circuito: se reemplaza.
+        val (cLat, cLon) = at(100.0, 0.0)
+        TrackStore(f).save(FinishLine(cLat, cLon, 15.0))
+        assertEquals(2, Regex("\"lat\"").findAll(f.readText()).count())
+        assertEquals(FinishLine(cLat, cLon, 15.0), TrackStore(f).nearest(aLat, aLon))
+    }
+
     @Test fun truncatedFileDoesNotThrow() {
         val f = File(tmp.root, "tracks.json")
         val (lat, lon) = at(0.0, 0.0)

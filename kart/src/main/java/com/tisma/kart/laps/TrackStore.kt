@@ -82,7 +82,10 @@ class TrackStore(private val file: File) {
     }
 
     companion object {
-        /** Dos líneas a menos de esto son del mismo circuito. */
-        const val SAME_TRACK_M = 500.0
+        /**
+         * Dos líneas a menos de esto son del mismo circuito (se reemplaza la vieja). 150 m: una línea re-marcada
+         * cae a pocos metros de la anterior, y dos pistas vecinas del mismo predio no se pisan.
+         */
+        const val SAME_TRACK_M = 150.0
     }
 }

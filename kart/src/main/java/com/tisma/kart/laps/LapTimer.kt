@@ -15,7 +15,7 @@ data class Lap(val number: Int, val startNs: Long, val endNs: Long) {
 data class LapState(
     val lapNumber: Int,            // vuelta en curso (1 = la primera tras cruzar la línea); 0 = todavía no cruzó
     val currentLapMs: Long?, val lastLapMs: Long?, val bestLapMs: Long?,
-    val deltaMs: Long?,            // vs la mejor, a igual distancia recorrida; null sin mejor vuelta
+    val deltaMs: Long?,            // vs la mejor, a igual distancia recorrida (pasada su distancia, vs su final); null sin mejor
     val laps: List<Lap>,
     val sectors: List<SectorState>,  // 3 tramos de la vuelta en curso
     val idealLapMs: Long?,           // suma de los mejores sectores de la sesión (nunca mayor que la mejor vuelta)
@@ -130,7 +130,10 @@ class LapTimer(
         val lastFix = prev
         val bt = bestTrace
         val delta = if (lapNumber > 0 && bt != null && lastFix != null) {
-            timeAt(bt, lapDistM)?.let { nsToMs((lastFix.tNs - lapStartNs) - it) }
+            // Más allá de la distancia de la mejor (integración distinta, trazada más larga) se compara con su
+            // final: el delta no desaparece justo antes de la meta.
+            val ref = timeAt(bt, lapDistM) ?: bt.last().tNs
+            nsToMs((lastFix.tNs - lapStartNs) - ref)
         } else null
         return LapState(
             lapNumber = if (lapNumber > 0) lapNumber + lapOffset else 0,

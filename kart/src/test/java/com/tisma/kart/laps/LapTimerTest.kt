@@ -139,7 +139,7 @@ class LapTimerTest {
         assertTrue("delta $d", d > 150)   // ≈ 75/14,29 − 5 = 0,25 s
     }
 
-    @Test fun deltaNullWithoutBestOrBeyondBestDistance() {
+    @Test fun deltaNullWithoutBestAndClampedBeyondBestDistance() {
         val t = LapTimer(northLine())
         Oval.drive(t, -50.0, 150.0, 50) { _, _ -> 15.0 }
         assertNull(t.state(Oval.lastT).deltaMs)          // vuelta 1, sin mejor
@@ -147,7 +147,7 @@ class LapTimerTest {
         assertNotNull(t.state(Oval.lastT).deltaMs)
 
         // Vuelta 2 con la velocidad informada un 10 % por encima de la real: al final de la vuelta la
-        // distancia integrada (≈ 324 m) supera la de la mejor (300 m) → delta null.
+        // distancia integrada (≈ 324 m) supera la de la mejor (300 m): el delta queda contra el final de la mejor.
         var tNs = 0L
         val t2 = LapTimer(northLine())
         val dt = 20_000_000L
@@ -160,7 +160,11 @@ class LapTimerTest {
             s += 15.0 * dt / 1e9; tNs += dt
         }
         assertEquals(2, t2.state(tNs).lapNumber)
-        assertNull(t2.state(tNs).deltaMs)
+        // Más allá de la distancia de la mejor, el delta no se borra: se compara con su final (tiempo de la
+        // mejor completa). Aquí la vuelta 2 ya lleva ~19,7 s contra 20 s de la mejor.
+        val d = t2.state(tNs).deltaMs
+        assertNotNull(d)
+        assertEquals(19_670.0 - 20_000.0, d!!.toDouble(), 100.0)
     }
 
     @Test fun sectorCutsFixedByFirstLap() {
