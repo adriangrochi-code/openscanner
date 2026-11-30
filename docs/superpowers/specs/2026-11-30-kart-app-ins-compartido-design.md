@@ -35,7 +35,12 @@ probado en Tisma Scanner (`app/.../ins/`): se reutiliza en vez de escribirlo de 
      medida; el progreso a lo largo de la pista es un estado. El error lateral queda pegado a la
      pista; lo que se acumula es el error a lo largo de ella.
   9. HUD que marca el dato como «estimado» mientras no hay GPS.
-  10. Un reproductor mínimo en la JVM (prueba o línea de comandos) que pasa un archivo de sesión
+  10. **Medición de aceleración (pedido del dueño):** tiempo de 0 a 100 km/h y, además, cada
+      10 km/h (0-10, 0-20, 0-30 … 0-150) para tener referencia en vehículos que no llegan a
+      100 km/h. Se muestra el tramo más alto alcanzado.
+  11. **Rango de velocidad (pedido del dueño):** el sistema mide como mínimo hasta 150 km/h
+      (41,7 m/s): HUD, filtro y medición de aceleración.
+  12. Un reproductor mínimo en la JVM (prueba o línea de comandos) que pasa un archivo de sesión
       por el INS, para afinarlo en casa con los datos reales.
 
 ## No objetivos (v1)
@@ -122,6 +127,24 @@ Todo nuevo comportamiento es opcional y por defecto apagado, para que el escáne
 - Lo específico del kart (vueltas, referencia de pista, ajuste a la referencia, suavizado
   adelante-atrás del tramo sin GPS, HUD) vive en `:kart` y es lógica pura con pruebas de unidad
   sobre datos sintéticos, como hace hoy el escáner con su INS.
+
+### Medición de aceleración (decisiones del diseñador)
+
+- **Automática:** se arma cada vez que el vehículo queda en reposo real (el ZUPT del INS, con
+  los umbrales del kart) y arranca al primer movimiento; así sirve la largada en la grilla y
+  cualquier salida desde parado, sin tocar nada. También se puede armar a mano.
+- **Inicio:** el instante en que la aceleración longitudinal supera el ruido de reposo, sin
+  «rollout» (la convención de 1 pie de las revistas de autos); el tiempo puede mostrarse también
+  con rollout más adelante.
+- **Precisión del tiempo:** el GPS da velocidad 1-10 veces por segundo; entre medidas, la
+  velocidad se integra con el acelerómetro (el Kalman del INS), y el cruce de cada umbral se
+  interpola. Objetivo: error ≤ 0,1 s frente a la velocidad Doppler del GPS sola, comprobado con
+  pruebas sintéticas.
+- **Pendiente:** la medición se guarda con la diferencia de altura entre inicio y fin (barómetro
+  o GPS), porque una bajada mejora el tiempo.
+- Cada medición se guarda en la sesión: umbral, tiempo, distancia recorrida, pendiente.
+- **Rango:** la velocidad máxima del filtro (`MAX_SPEED`, hoy 2 m/s) se fija en el kart muy por
+  encima de 150 km/h (p. ej. 60 m/s) para no recortar la medida.
 
 ### CI
 
