@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "TismaScanner"
-include(":app")
+include(":app", ":ins")

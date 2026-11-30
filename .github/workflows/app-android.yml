@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "app/**"
+      - "ins/**"
       - "tools/fake_tisma_cloud.py"
       - "build.gradle.kts"
       - "settings.gradle.kts"
@@ -26,7 +27,7 @@ jobs:
       - name: Compilar y pruebas de unidad
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+          ./gradlew --no-daemon :ins:test :app:assembleDebug :app:testDebugUnitTest
 
       - uses: actions/upload-artifact@v4
         with:
