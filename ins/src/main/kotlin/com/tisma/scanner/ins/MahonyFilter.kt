@@ -129,6 +129,14 @@ class MahonyFilter(
         yawAligned = true
     }
 
+    /**
+     * Gira el mundo `angleRad` alrededor de la vertical: q ← Rz(angle)·q. Corrige el rumbo sin
+     * tocar la inclinación (rumbo con el GNSS en un vehículo, donde no hay brújula).
+     */
+    fun rotateYaw(angleRad: Double) {
+        q = (Quat.fromRotationVector(Vec3(0.0, 0.0, angleRad)) * q).normalized()
+    }
+
     companion object {
         const val GRAVITY = 9.80665
         /** Peso de la brújula frente a la gravedad (sólo rumbo). */

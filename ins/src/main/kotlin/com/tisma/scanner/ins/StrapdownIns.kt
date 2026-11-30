@@ -80,6 +80,9 @@ class StrapdownIns(
     private var constraintCount = 0
     /** Instante (reloj de los sensores) del último fix GNSS con velocidad >= zuptMaxSpeed. */
     private var lastFastGnssNs = Long.MIN_VALUE / 2
+    /** Vehículo: el rumbo ya se alineó con el del GNSS (primer fix rápido con el montaje listo). */
+    var headingAligned = false
+        private set
 
     /** Varianza (m²) de la posición INS, la que estima el Kalman. */
     val positionVariance get() = synchronized(this) { kf.positionVariance }
@@ -97,7 +100,7 @@ class StrapdownIns(
         kf.reset(accelBiasPrior); vo.reset(); gaps = 0; constraintCount = 0; mount?.reset()
         winPos = 0; winFill = 0; vWinPos = 0; vWinFill = 0; levelSum = Vec3.ZERO; levelCount = 0
         stillCount = 0; stationary = false; history.clear(); lastFastGnssNs = Long.MIN_VALUE / 2
-        geo = null; gnssUpdates = 0
+        geo = null; gnssUpdates = 0; headingAligned = false
     }
 
     /**
@@ -119,6 +122,7 @@ class StrapdownIns(
         if (vehicle != null && speedMps != null && speedMps >= vehicle.zuptMaxSpeed) lastFastGnssNs = lastAccelT
         if (speedMps != null && mount != null && mount.isReady)
             mount.onGnssForwardCheck(kf.v dot filter.q.rotate(mount.forwardBody), speedMps)
+        if (vehicle != null && mount != null) gnssHeading(vehicle, mount, horizAccM, speedMps, bearingDeg)
         val enu = g.toEnu(lat, lon, alt)
         val meas = enuToIns(enu.x, enu.y, enu.z) + originOffset
         if (gnssUpdates++ == 0) return
@@ -140,6 +144,33 @@ class StrapdownIns(
         val s = if (speedMps < 0.5) maxOf(sigma, speedMps) else sigma
         kf.velocityAlong(Vec3(1.0, 0.0, 0.0), vIns.x, s)
         kf.velocityAlong(Vec3(0.0, 1.0, 0.0), vIns.y, s)
+    }
+
+    /**
+     * Rumbo con el GNSS (vehículo, sin brújula): el rumbo GNSS es la dirección de avance, y la del
+     * INS es la horizontal de "adelante" del montaje. El primer fix rápido alinea de golpe (y gira
+     * también la posición y velocidad del Kalman al nuevo marco); después se corrige un 10 % del
+     * error en cada fix, así el derrape en las curvas se promedia.
+     */
+    private fun gnssHeading(vehicle: VehicleOptions, mount: VehicleMount, horizAccM: Double,
+                            speedMps: Double?, bearingDeg: Double?) {
+        if (!vehicle.gnssHeading || !mount.isReady || bearingDeg == null || speedMps == null ||
+            speedMps <= vehicle.gnssHeadingMinSpeed || horizAccM > GNSS_MAX_ACC_FOR_VELOCITY) return
+        val b = Math.toRadians(bearingDeg)
+        val gnssDir = enuToIns(kotlin.math.sin(b), kotlin.math.cos(b), 0.0)
+        val fwd = filter.q.rotate(mount.forwardBody)
+        if (kotlin.math.hypot(fwd.x, fwd.y) < 1e-6) return
+        // Ángulo (−π, π] que lleva la horizontal de adelante a la dirección GNSS.
+        val err = kotlin.math.atan2(fwd.x * gnssDir.y - fwd.y * gnssDir.x, fwd.x * gnssDir.x + fwd.y * gnssDir.y)
+        if (!headingAligned) {
+            filter.rotateYaw(err); kf.rotateYaw(err)
+            // El origen ENU anclado en el marco INS gira con él (si no, las posiciones GNSS ya no casan).
+            val c = kotlin.math.cos(err); val sn = kotlin.math.sin(err)
+            originOffset = Vec3(c * originOffset.x - sn * originOffset.y, sn * originOffset.x + c * originOffset.y, originOffset.z)
+            headingAligned = true
+        } else {
+            filter.rotateYaw(GNSS_HEADING_GAIN * err)
+        }
     }
 
     /**
@@ -425,6 +456,8 @@ class StrapdownIns(
         const val ZUPT_SIGMA = 0.01
         /** Por encima de esta incertidumbre horizontal (interior, multitrayecto) no se usa la velocidad GNSS. */
         const val GNSS_MAX_ACC_FOR_VELOCITY = 25.0
+        /** Fracción del error de rumbo GNSS que se corrige en cada fix, ya alineado. */
+        const val GNSS_HEADING_GAIN = 0.1
         /** Incertidumbre de velocidad GNSS si el móvil no la informa (m/s). */
         const val DEFAULT_SPEED_ACC = 0.3
         /** Más tiempo que esto sin giróscopo = hueco: no se integra (s). */

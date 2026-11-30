@@ -21,12 +21,14 @@ data class GnssFix(
 data class SimSample(
     val tNs: Long, val accel: Vec3, val gyro: Vec3,
     val truePos: Vec3, val trueVel: Vec3, val gnss: GnssFix?,
+    /** Orientación verdadera teléfono -> marco INS (rumbo del kart · montaje). */
+    val trueOrientation: Quat = Quat.IDENTITY,
 )
 
 /**
  * Kart simulado. Marco del kart: x adelante, y izquierda, z arriba. `mount` rota del marco del
  * teléfono al del kart (IDENTITY = teléfono alineado con el kart). El kart sale mirando al
- * norte (X del marco INS) y gira a la izquierda.
+ * norte (X del marco INS), o `initialHeadingDeg` grados a la izquierda de él, y gira a la izquierda.
  *
  * Todo escenario es continuo y empieza con [REST_S] s parado y luego arranca desde 0.
  * GNSS: 10 Hz, ruido gaussiano de σ = 2 m en posición y σ = 0,2 m/s en velocidad.
@@ -37,6 +39,8 @@ class KartSim(
     private val mount: Quat = Quat.IDENTITY,
     private val vibrationStd: Double = 0.05,
     private val accelBias: Vec3 = Vec3.ZERO,
+    /** Rumbo inicial del kart (grados, hacia la izquierda desde el norte = X del marco INS). */
+    private val initialHeadingDeg: Double = 0.0,
 ) {
     private val rnd = Random(seed)
     private fun gauss() = sqrt(-2 * ln(rnd.nextDouble(1e-12, 1.0))) * cos(2 * PI * rnd.nextDouble())
@@ -88,7 +92,7 @@ class KartSim(
         listOf(Seg(REST_S, 0.0, 0.0), Seg(speed / LAUNCH_ACCEL, LAUNCH_ACCEL, 0.0))
 
     private fun run(segs: List<Seg>): Sequence<SimSample> = sequence {
-        var heading = 0.0; var speed = 0.0
+        var heading = Math.toRadians(initialHeadingDeg); var speed = 0.0
         var p = Vec3.ZERO
         var i = 0L
         val dt = 1.0 / RATE
@@ -111,7 +115,7 @@ class KartSim(
                 val vel = dir * speed
                 val t = 1_000_000_000L + i * (1_000_000_000L / RATE)
                 val fix = if (i % (RATE / GNSS_HZ) == 0L) makeFix(p, vel) else null
-                yield(SimSample(t, accel, gyro, p, vel, fix))
+                yield(SimSample(t, accel, gyro, p, vel, fix, qPhone))
                 // Avanzar (punto medio para el rumbo).
                 val v1 = speed + seg.tangential * dt
                 val h1 = heading + seg.yawRate * dt

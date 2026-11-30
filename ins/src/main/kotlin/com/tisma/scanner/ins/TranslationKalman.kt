@@ -97,6 +97,16 @@ class TranslationKalman(
         }
     }
 
+    /**
+     * Gira posición y velocidad `angleRad` alrededor de Z (el marco mundo se reorientó en rumbo).
+     * La covarianza no se toca. La aceleración guardada para el trapecio también es del mundo.
+     */
+    fun rotateYaw(angleRad: Double) {
+        val c = kotlin.math.cos(angleRad); val s = kotlin.math.sin(angleRad)
+        fun rz(u: Vec3) = Vec3(c * u.x - s * u.y, s * u.x + c * u.y, u.z)
+        p = rz(p); v = rz(v); prevAccel = prevAccel?.let(::rz)
+    }
+
     /** Velocidad nula (reposo). */
     fun zeroVelocity(sigma: Double) {
         for (i in 0..2) updateComponent(3, i, 0.0 - v[i], sigma * sigma)
