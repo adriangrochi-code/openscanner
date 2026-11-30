@@ -147,7 +147,7 @@ fun GridScreen(
     }
 }
 
-/** «ESTOY EN LA LÍNEA DE META»: 5 s de GPS con el kart quieto sobre la línea; debajo, el resultado. */
+/** «ESTOY EN LA LÍNEA DE META»: hasta 15 s de GPS preciso con el kart quieto sobre la línea; debajo, el resultado. */
 @Composable
 private fun FinishLineButton(mark: FinishLineMark, onMark: () -> Unit) {
     val measuring = mark == FinishLineMark.Measuring

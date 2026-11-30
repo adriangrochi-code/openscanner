@@ -160,9 +160,10 @@ fun locationAccess(fine: Boolean, coarse: Boolean): LocationAccess = when {
 /** Aviso de «ESTOY EN LA LÍNEA DE META» en la grilla; null si no hay nada que decir. */
 fun finishMarkText(m: FinishLineMark): String? = when (m) {
     FinishLineMark.Idle -> null
-    FinishLineMark.Measuring -> "Midiendo… quedate quieto 5 s"
+    FinishLineMark.Measuring -> "Midiendo… quedate quieto (hasta 15 s)"
     FinishLineMark.Saved -> "Meta guardada para esta pista"
     FinishLineMark.NoGps -> "Sin GPS: no se pudo marcar"
+    FinishLineMark.Imprecise -> "GPS impreciso, esperá y volvé a marcar"
     FinishLineMark.SaveFailed -> "No se pudo guardar la meta"
 }
 

@@ -173,7 +173,8 @@ class HudModelTest {
 
     @Test fun textosDeLaMarcaDeLaLinea() {
         assertNull(finishMarkText(FinishLineMark.Idle))
-        assertEquals("Midiendo… quedate quieto 5 s", finishMarkText(FinishLineMark.Measuring))
+        assertEquals("Midiendo… quedate quieto (hasta 15 s)", finishMarkText(FinishLineMark.Measuring))
+        assertEquals("GPS impreciso, esperá y volvé a marcar", finishMarkText(FinishLineMark.Imprecise))
         assertEquals("Meta guardada para esta pista", finishMarkText(FinishLineMark.Saved))
         assertEquals("Sin GPS: no se pudo marcar", finishMarkText(FinishLineMark.NoGps))
         assertEquals("No se pudo guardar la meta", finishMarkText(FinishLineMark.SaveFailed))

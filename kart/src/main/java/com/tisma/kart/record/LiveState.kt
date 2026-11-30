@@ -49,12 +49,14 @@ sealed interface GpsStatus {
 /** Estado de «estoy en la línea de meta» ([RecordingService.markFinishLine]). */
 enum class FinishLineMark {
     Idle,
-    /** Juntando 5 s de fixes con el kart quieto. */
+    /** Juntando fixes con el kart quieto (hasta 15 s). */
     Measuring,
     /** Línea guardada para esta pista (y en uso si se graba). */
     Saved,
-    /** Sin permiso, GPS apagado o menos de 5 fixes quieto: no se marcó. */
+    /** Sin permiso, GPS apagado o ningún fix en 15 s: no se marcó. */
     NoGps,
+    /** Hubo fixes pero no 5 precisos (≤ 8 m) y juntos (≤ 4 m) en 15 s: no se marcó. */
+    Imprecise,
     /** No se pudo escribir tracks.json (la línea igual se usa si se graba). */
     SaveFailed,
 }

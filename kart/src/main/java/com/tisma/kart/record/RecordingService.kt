@@ -22,6 +22,8 @@ import com.tisma.kart.accel.AccelTimer
 import com.tisma.kart.laps.FinishLines
 import com.tisma.kart.laps.Lap
 import com.tisma.kart.laps.LapSession
+import com.tisma.kart.laps.MarkDecision
+import com.tisma.kart.laps.MarkFix
 import com.tisma.kart.laps.PositionSource
 import com.tisma.kart.laps.TrackStore
 import com.tisma.kart.session.FixRow
@@ -78,12 +80,16 @@ class RecordingService : Service() {
 
     private var markState = FinishLineMark.Idle
     private var marking = false
+    /** La marca ya decidió la línea y se está guardando en tracks.json. */
+    private var markSaving = false
     private var markStartId = 0
     /** GNSS propio de la marca cuando no se graba. */
     private var markGnss: GnssSource? = null
     private var markSource: GnssSource? = null
-    private val markFixes = ArrayList<FixRow>()
-    private val finishMark = Runnable { finishMark() }
+    private val markFixes = ArrayList<MarkFix>()
+    private var markStartNs = 0L
+    /** Vence el tiempo de la marca (si los fixes no decidieron antes). */
+    private val finishMark = Runnable { checkMark() }
 
     private val fast = object : Runnable {
         override fun run() {
@@ -276,32 +282,58 @@ class RecordingService : Service() {
 
     private fun writeLap(w: SessionWriter, laps: LapSession, lap: Lap) = w.lap(lapRow(lap, laps.sectorTimesMs(lap.number)))
 
-    /** «Estoy en la línea de meta»: 5 s de fixes con el kart quieto. Sin grabar, arranca un GNSS sólo para eso. */
+    /**
+     * «Estoy en la línea de meta»: hasta 15 s de fixes con el kart quieto; termina con 5 buenos que casen (ver
+     * [FinishLines.markDecision]). Sin grabar, arranca un GNSS sólo para eso.
+     */
     private fun startMark(startId: Int) {
         markStartId = startId          // el último pedido: al terminar se para con éste (stopSelf(startId))
         if (marking) return
         marking = true
+        markSaving = false
         markFixes.clear()
         val src = gnss ?: GnssSource(this, null, null).also { it.start(); markGnss = it }
         markSource = src
         if (!src.locationPermission || !src.gpsEnabled) { endMark(FinishLineMark.NoGps); return }
-        src.fixListener = { f -> main.post { if (marking) markFixes += f } }
+        markStartNs = SystemClock.elapsedRealtimeNanos()
+        src.fixListener = { f ->
+            main.post {
+                if (marking) { markFixes += MarkFix(f.lat, f.lon, f.hAccM, f.speedMps); checkMark() }
+            }
+        }
         setMark(FinishLineMark.Measuring)
-        main.postDelayed(finishMark, MARK_MS)
+        main.postDelayed(finishMark, FinishLines.MARK_TIMEOUT_NS / 1_000_000)
     }
 
-    private fun finishMark() {
-        if (!marking) return
-        val still = markFixes.filter { (it.speedMps ?: 0.0) < MARK_STILL_MPS }.map { it.lat to it.lon }
-        val line = FinishLines.fromStandingFixes(still)
-        if (line == null) { endMark(FinishLineMark.NoGps); return }
-        val saved = try { trackStore.save(line); true } catch (e: IOException) { false }
-        lapSession?.setLine(SystemClock.elapsedRealtimeNanos(), line)
-        endMark(if (saved) FinishLineMark.Saved else FinishLineMark.SaveFailed, lineSet = true)
+    /** Con cada fix y al vencer el tiempo: decide la marca (ver [FinishLines.markDecision]). */
+    private fun checkMark() {
+        if (!marking || markSaving) return
+        val now = SystemClock.elapsedRealtimeNanos()
+        when (val d = FinishLines.markDecision(markFixes, now - markStartNs)) {
+            MarkDecision.Waiting -> return
+            MarkDecision.NoGps -> endMark(FinishLineMark.NoGps)
+            MarkDecision.Imprecise -> endMark(FinishLineMark.Imprecise)
+            is MarkDecision.Done -> {
+                val line = d.line
+                // La sesión la usa ya; el archivo (fsync) se escribe en [io] y el resultado vuelve aquí.
+                lapSession?.setLine(now, line)
+                // Sigue «marcando» (otro pedido no empieza otra marca) pero sin más fixes mientras se guarda.
+                markSaving = true
+                markSource?.fixListener = null
+                main.removeCallbacks(finishMark)
+                io.execute {
+                    val saved = try { trackStore.save(line); true } catch (e: IOException) { false }
+                    main.post {
+                        if (marking) endMark(if (saved) FinishLineMark.Saved else FinishLineMark.SaveFailed, lineSet = true)
+                    }
+                }
+            }
+        }
     }
 
     private fun endMark(result: FinishLineMark, lineSet: Boolean = false) {
         marking = false
+        main.removeCallbacks(finishMark)
         markSource?.fixListener = null
         markSource = null
         markGnss?.stop()
@@ -358,9 +390,6 @@ class RecordingService : Service() {
         const val TRACKS_FILE = "tracks.json"
         private const val FAST_MS = 20L                // ~50 Hz para los cronómetros
         private const val HEADING_MIN_SPEED_MPS = 1.0
-        private const val MARK_MS = 5_000L
-        /** Un fix cuenta como "quieto" para marcar la línea por debajo de esta velocidad. */
-        private const val MARK_STILL_MPS = 1.0
         private const val CHANNEL = "recording"
         private const val NOTIFICATION_ID = 1
         private const val TICK_MS = 100L
@@ -389,8 +418,8 @@ class RecordingService : Service() {
             Intent(context, RecordingService::class.java).setAction(ACTION_STOP))
 
         /**
-         * «Estoy en la línea de meta» (desde la grilla, con la app al frente): junta 5 s de fixes con el kart
-         * quieto, guarda la línea en tracks.json y, si se graba, la usa en la sesión. El resultado llega en
+         * «Estoy en la línea de meta» (desde la grilla, con la app al frente): junta hasta 15 s de fixes con el kart
+         * quieto (5 precisos y juntos), guarda la línea en tracks.json y, si se graba, la usa en la sesión. El resultado llega en
          * [LiveState.finishLineMark].
          */
         fun markFinishLine(context: Context) = context.startService(
