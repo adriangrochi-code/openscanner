@@ -75,6 +75,7 @@ class RecordingService : Service() {
         val w = SessionWriter(dir)
         val nav = StrapdownIns(vehicle = VehicleOptions())
         writer = w; ins = nav; sessionDir = dir
+        activeWriter = w
         startedNs = SystemClock.elapsedRealtimeNanos()
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kart:recording")
@@ -98,6 +99,7 @@ class RecordingService : Service() {
     private fun stopRecording(diskFull: Boolean = false) {
         val w = writer ?: return
         writer = null
+        activeWriter = null
         main.removeCallbacks(tick)
         sensors?.stop(); gnss?.stop()
         w.event(SystemClock.elapsedRealtimeNanos(), "stop")   // tras un fallo de disco no se escribe (y no lanza)
@@ -177,6 +179,13 @@ class RecordingService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val TICK_MS = 100L
         private const val MAX_WAKE_MS = 12 * 60 * 60 * 1000L   // tope de seguridad: 12 h
+
+        @Volatile private var activeWriter: SessionWriter? = null
+
+        /** Escribe un evento en la sesión activa desde la UI (p. ej. video_start); sin sesión no hace nada. */
+        fun logEvent(tNs: Long, event: String, detail: String = "") {
+            activeWriter?.event(tNs, event, detail)   // SessionWriter.event es @Synchronized
+        }
 
         fun start(context: Context) = context.startForegroundService(
             Intent(context, RecordingService::class.java).setAction(ACTION_START))
