@@ -38,9 +38,10 @@ data class SectorState(val index: Int, val timeMs: Long?, val deltaMs: Long?, va
  * - Sin rumbo, la primera pasada a ≤ 15 m del punto con > 3 m/s fija el rumbo y abre la vuelta 1. El rumbo es el
  *   del fix si lo trae; si no, el eje de las posiciones de los últimos 20 m (una base corta con ruido engaña).
  *   Parado a ≤ 15 m del punto, el rumbo del morro del kart (montaje del INS, `noseHeadingDeg`) también lo fija.
- * - Largada parada sobre la línea: si antes de la vuelta 1 el kart estuvo quieto (< 0,5 m/s) a ≤ 15 m del punto y,
- *   sin haber cruzado (salió por delante, o cruzó a ≤ 3 m/s), ya pasó la línea a > 3 m/s dentro de los primeros
- *   30 m, la vuelta 1 abre en el último instante quieto (la largada).
+ * - Largada parada sobre la línea: si antes de la vuelta 1 el kart estuvo quieto (< 0,5 m/s) sobre la línea (a ±8 m
+ *   a lo largo y dentro de la media anchura de costado: no en boxes al lado) y, sin haber cruzado (salió por
+ *   delante, o cruzó a ≤ 3 m/s), ya pasó la línea a > 3 m/s dentro de los primeros 30 m, la vuelta 1 abre en el
+ *   último instante quieto (la largada).
  * - Sectores: 3 tramos por distancia, cortados en 1/3 y 2/3 de la primera vuelta cerrada. Si después aparece una
  *   más corta que el 85 % de ella (la primera era doble por un cruce perdido), los cortes se rehacen una sola vez
  *   con esa y se recalculan los sectores de las vueltas ya cerradas; con 2 vueltas que confirman la longitud (±15 %)
@@ -92,6 +93,7 @@ class LapTimer(
     /** Último instante quieto cerca de la línea antes de la vuelta 1 (largada parada), con el odómetro. */
     private var stillNs: Long? = null
     private var stillOdoM = 0.0
+    private var stillP = P2(0.0, 0.0)
 
     /** Número de la última vuelta cerrada (con [lapOffset]); [lapOffset] si todavía no cerró ninguna. */
     val lastLapNumber: Int get() = laps.lastOrNull()?.number ?: lapOffset
@@ -120,7 +122,7 @@ class LapTimer(
         }
         if (pr == null) {
             remember(p)
-            trackStill(tNs, speedMps, nearLine)
+            trackStill(tNs, p, speedMps, nearLine)
             return null
         }
 
@@ -149,16 +151,16 @@ class LapTimer(
         lapDistM += incM
         if (lapNumber > 0) trace.add(TracePoint(tNs - lapStartNs, lapDistM))
         if (detect) {
-            trackStill(tNs, speedMps, nearLine)
+            trackStill(tNs, p, speedMps, nearLine)
             standingStart(tNs, p, speedMps)
         }
         return null
     }
 
-    private fun trackStill(tNs: Long, speedMps: Double, nearLine: Boolean) {
+    private fun trackStill(tNs: Long, p: P2, speedMps: Double, nearLine: Boolean) {
         if (lapNumber > 0) { stillNs = null; return }
         if (speedMps < STILL_MPS) {
-            if (nearLine) { stillNs = tNs; stillOdoM = odoM } else stillNs = null
+            if (nearLine) { stillNs = tNs; stillOdoM = odoM; stillP = p } else stillNs = null
         } else if (odoM - stillOdoM > START_MAX_M) {
             stillNs = null
         }
@@ -170,7 +172,12 @@ class LapTimer(
         val hd = line.headingDeg ?: return
         if (lapNumber > 0 || speedMps <= MIN_CROSS_SPEED_MPS || odoM - stillOdoM > START_MAX_M) return
         val r = Math.toRadians(hd)
-        if ((p.e - center.e) * sin(r) + (p.n - center.n) * cos(r) < 0) return   // todavía detrás de la línea
+        val he = sin(r); val hn = cos(r)
+        if ((p.e - center.e) * he + (p.n - center.n) * hn < 0) return   // todavía detrás de la línea
+        // Dónde estaba parado: sobre la línea, no en boxes al costado ni muy atrás (eso cruza normal, con velocidad).
+        val along = (stillP.e - center.e) * he + (stillP.n - center.n) * hn
+        val lateral = (stillP.e - center.e) * hn - (stillP.n - center.n) * he
+        if (abs(along) > START_MAX_ALONG_M || abs(lateral) > line.halfWidthM) { stillNs = null; return }
         onCross(s0, 0.0)
         lapDistM = odoM - stillOdoM
         trace.add(TracePoint(tNs - lapStartNs, lapDistM))
@@ -409,6 +416,8 @@ class LapTimer(
         const val STILL_MPS = 0.5
         /** Distancia máxima recorrida desde la largada para abrir la vuelta 1 en ella. */
         const val START_MAX_M = 30.0
+        /** Distancia máxima a lo largo (delante o detrás) de la línea a la que puede estar parado para la largada. */
+        const val START_MAX_ALONG_M = 8.0
         /** Tope de posiciones recordadas para el rumbo (parado no avanza el odómetro y la cola crecería). */
         const val MAX_RECENT = 400
     }
