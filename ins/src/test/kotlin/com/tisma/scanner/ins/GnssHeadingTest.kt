@@ -161,6 +161,31 @@ class GnssHeadingTest {
         assertTrue("10 Hz $at10°, 1 Hz $at1°", abs(at10 - at1) < 0.5)
     }
 
+    /**
+     * Al alinear de golpe el historial gira con el marco: un estado de antes de alinear, pedido
+     * después, está en el marco nuevo (si no, la interpolación mezclaría marcos 90° distintos).
+     */
+    @Test fun historyFollowsHeadingSnap() {
+        val samples = KartSim(seed = 21, vibrationStd = 0.5, initialHeadingDeg = 90.0)
+            .straight(speed = 15.0, seconds = 5.0, accel = 2.0).toList()
+        val ins = StrapdownIns(vehicle = VehicleOptions())
+        // 1 s después del arranque: velocidad 2 m/s, aún sin alinear (hace falta > 5 m/s).
+        val probe = samples.first { it.tNs >= samples.first().tNs + ((KartSim.REST_S + 1.0) * 1e9).toLong() }
+        var alignedAt = -1L
+        for (s in samples) {
+            ins.feed(s)
+            if (s.tNs == probe.tNs) assertFalse(ins.headingAligned)
+            if (alignedAt < 0 && ins.headingAligned) alignedAt = s.tNs
+        }
+        assertTrue(alignedAt > probe.tNs)
+        val st = ins.stateAt(probe.tNs)!!
+        val angle = Math.toDegrees(atan2(st.velocity.y, st.velocity.x) - atan2(probe.trueVel.y, probe.trueVel.x))
+        val err = abs((angle + 540.0) % 360.0 - 180.0)
+        println("Historial tras alinear: dirección de la velocidad de antes con error $err°, rumbo ${headingErrorDeg(st.orientation, probe.trueOrientation)}°")
+        assertTrue("dirección de la velocidad $err°", err < 5.0)
+        assertTrue("rumbo", abs(headingErrorDeg(st.orientation, probe.trueOrientation)) < 5.0)
+    }
+
     @Test fun ignoresBearingWhenSlow() {
         // Arranque corto (el montaje queda listo) y luego 10 s parado. El GNSS dice 0,3 m/s con
         // un rumbo aleatorio en cada fix: no debe girar el filtro.
