@@ -156,6 +156,11 @@ class RecordingService : Service() {
                 }
             },
             onEvent = { t, e, d -> w.event(t, e, d) },
+            // Línea guardada o marcada sin rumbo: al aprenderlo se guarda con él (la próxima largada abre la vuelta 1).
+            onLineLearned = { l ->
+                w.event(SystemClock.elapsedRealtimeNanos(), "finish_line_heading", "${l.headingDeg}")
+                io.execute { runCatching { trackStore.save(l) } }
+            },
         )
         lapSession = session
         accelTimer = AccelTimer()
@@ -231,6 +236,9 @@ class RecordingService : Service() {
                 st, nav.geo, nav.headingAligned, nav.declinationDeg, g.insOrigin.offset,
                 linearAccelFwdLeft(st, mount?.isReady ?: false, s.accelSmooth, nav.accelBias(),
                     mount?.forwardBody ?: Vec3.ZERO, mount?.leftBody ?: Vec3.ZERO),
+                // Morro del kart (sólo con el rumbo alineado): da el sentido a una línea marcada parado.
+                noseDeg = if (st != null && nav.headingAligned && mount?.isReady == true)
+                    forwardHeadingDeg(st.orientation, mount.forwardBody, nav.declinationDeg) else null,
             )
         }
         val st = snap.state
@@ -247,7 +255,8 @@ class RecordingService : Service() {
                 val (lat, lon) = insLatLon(st.position, origin, geo, snap.declinationDeg)
                 val (ve, vn) = insToEnu(st.velocity, snap.declinationDeg)
                 val heading = if (insSpeed > HEADING_MIN_SPEED_MPS) Math.toDegrees(atan2(ve, vn)) else null
-                laps.onPosition(st.timestampNs, PositionSource.INS, lat, lon, insSpeed, heading)?.let { writeLap(w, laps, it) }
+                laps.onPosition(st.timestampNs, PositionSource.INS, lat, lon, insSpeed, heading, snap.noseDeg)
+                    ?.let { writeLap(w, laps, it) }
             }
         }
         if (snap.aligned && geo != null && origin != null && st != null) return
@@ -262,6 +271,7 @@ class RecordingService : Service() {
     private class InsSnap(
         val state: com.tisma.scanner.ins.InsState?, val geo: com.tisma.scanner.ins.GeoReference?,
         val aligned: Boolean, val declinationDeg: Double, val origin: Vec3?, val fwdLeft: Pair<Double, Double>?,
+        val noseDeg: Double? = null,
     )
 
     private fun writeLap(w: SessionWriter, laps: LapSession, lap: Lap) = w.lap(lapRow(lap, laps.sectorTimesMs(lap.number)))

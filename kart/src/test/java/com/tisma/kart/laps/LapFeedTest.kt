@@ -160,6 +160,23 @@ class LapFeedTest {
         assertEquals(laps.size + 1, s.state(end)!!.lapNumber)
     }
 
+    @Test fun lapSessionReportsLearnedHeadingOfStoredLine() {
+        // Línea guardada sin rumbo: al aprenderlo se avisa una vez (para guardarlo en tracks.json).
+        val learned = ArrayList<FinishLine>()
+        val s = LapSession(lookupNearest = { _, _, done -> done(line.copy(headingDeg = null)) },
+            onEvent = { _, _, _ -> }, onLineLearned = { learned += it })
+        driveSession(s, -50.0, 650.0, 0L)
+        assertEquals(1, learned.size)
+        assertEquals(0.0, learned[0].headingDeg!!, 1.0)
+        assertEquals(line.lat, learned[0].lat, 0.0)
+        // Con rumbo ya guardado, o con la automática, no hay nada que guardar.
+        val s2 = LapSession(lookupNearest = { _, _, done -> done(line) }, onEvent = { _, _, _ -> }, onLineLearned = { learned += it })
+        driveSession(s2, -50.0, 650.0, 0L)
+        val s3 = LapSession(lookupNearest = { _, _, done -> done(null) }, onEvent = { _, _, _ -> }, onLineLearned = { learned += it })
+        driveSession(s3, -50.0, 650.0, 0L)
+        assertEquals(1, learned.size)
+    }
+
     @Test fun lapSessionWithoutLoopHasNoLine() {
         val s = LapSession(lookupNearest = { _, _, done -> done(null) }, onEvent = { _, _, _ -> })
         val (end, laps) = drivePath(s, 3_000.0) { x -> P2(0.0, x) to 0.0 }

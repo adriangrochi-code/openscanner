@@ -28,7 +28,8 @@ class LapFeed(val line: FinishLine, lapOffset: Int = 0) {
     fun accepts(tNs: Long): Boolean = lastNs.let { it == null || tNs > it }
 
     /** Devuelve la vuelta cerrada, si esta posición cerró una. */
-    fun onPosition(tNs: Long, src: PositionSource, lat: Double, lon: Double, speedMps: Double, headingDeg: Double?): Lap? {
+    fun onPosition(tNs: Long, src: PositionSource, lat: Double, lon: Double, speedMps: Double, headingDeg: Double?,
+                   noseHeadingDeg: Double? = null): Lap? {
         if (!accepts(tNs)) return null
         val prevNs = lastNs
         val prevP = lastP
@@ -47,7 +48,7 @@ class LapFeed(val line: FinishLine, lapOffset: Int = 0) {
                 return null
             }
         }
-        return timer.onPosition(tNs, p, speedMps, headingDeg)
+        return timer.onPosition(tNs, p, speedMps, headingDeg, noseHeadingDeg)
     }
 
     companion object {
@@ -65,10 +66,13 @@ class LapFeed(val line: FinishLine, lapOffset: Int = 0) {
  *   esa vuelta no cuenta y la vuelta 1 abre en el cierre.
  * - [setLine] (línea marcada en la grilla durante la sesión) reemplaza la que hubiera y empieza un cronómetro nuevo,
  *   que numera desde la última vuelta cerrada (laps.csv no repite números).
+ * - Una línea guardada o marcada sin rumbo lo aprende en la primera pasada: [onLineLearned] la recibe una vez con
+ *   el rumbo, para guardarla así en tracks.json (la próxima sesión ya sale con él).
  */
 class LapSession(
     private val lookupNearest: (Double, Double, (FinishLine?) -> Unit) -> Unit,
     private val onEvent: (Long, String, String) -> Unit,
+    private val onLineLearned: (FinishLine) -> Unit = {},
 ) {
     private class Sample(val tNs: Long, val src: PositionSource, val lat: Double, val lon: Double,
                          val speedMps: Double, val headingDeg: Double?)
@@ -78,6 +82,8 @@ class LapSession(
     private val closer = LoopCloser()
     private var prev: Sample? = null
     private var lastNs = 0L
+    /** La línea en uso llegó sin rumbo (guardada o marcada): avisar cuando lo aprenda. */
+    private var headingPending = false
 
     /** true con una línea guardada o marcada; false sin línea o con la automática. */
     var finishLineSet = false
@@ -88,13 +94,21 @@ class LapSession(
     fun accepts(tNs: Long): Boolean = feed?.accepts(tNs) ?: prev.let { it == null || tNs > it.tNs }
 
     /** Devuelve la vuelta cerrada, si esta posición cerró una. */
-    fun onPosition(tNs: Long, src: PositionSource, lat: Double, lon: Double, speedMps: Double, headingDeg: Double?): Lap? {
+    fun onPosition(tNs: Long, src: PositionSource, lat: Double, lon: Double, speedMps: Double, headingDeg: Double?,
+                   noseHeadingDeg: Double? = null): Lap? {
         lastNs = maxOf(lastNs, tNs)
         if (!looked) {
             looked = true
             lookupNearest(lat, lon) { found -> if (found != null && !finishLineSet) use(lastNs, found, "guardada") }
         }
-        feed?.let { return it.onPosition(tNs, src, lat, lon, speedMps, headingDeg) }
+        feed?.let { f ->
+            val lap = f.onPosition(tNs, src, lat, lon, speedMps, headingDeg, noseHeadingDeg)
+            if (headingPending && f.timer.line.headingDeg != null) {
+                headingPending = false
+                onLineLearned(f.timer.line)
+            }
+            return lap
+        }
         if (!accepts(tNs)) return null
         val cur = Sample(tNs, src, lat, lon, speedMps, headingDeg)
         val before = prev
@@ -122,6 +136,7 @@ class LapSession(
         // Las vueltas de la línea anterior ya están en laps.csv: la numeración sigue desde la última.
         feed = LapFeed(line, feed?.timer?.lastLapNumber ?: 0)
         finishLineSet = true
+        headingPending = line.headingDeg == null
         onEvent(tNs, "finish_line_set", "$how ${describe(line)}")
     }
 

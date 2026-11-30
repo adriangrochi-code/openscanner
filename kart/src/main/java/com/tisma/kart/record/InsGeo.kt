@@ -19,6 +19,18 @@ fun insToEnu(p: Vec3, declinationDeg: Double): Pair<Double, Double> {
     return Pair(eMag * cos(d) + nMag * sin(d), nMag * cos(d) - eMag * sin(d))
 }
 
+/**
+ * Rumbo (grados desde el norte verdadero, sentido horario) del morro del kart: adelante del montaje
+ * ([forwardBody], marco del teléfono) llevado al marco INS con [orientation], en horizontal y pasado a ENU.
+ * Sólo vale con el rumbo del INS alineado. null si adelante queda casi vertical.
+ */
+fun forwardHeadingDeg(orientation: Quat, forwardBody: Vec3, declinationDeg: Double): Double? {
+    val f = orientation.rotate(forwardBody)
+    if (kotlin.math.hypot(f.x, f.y) < 0.3) return null
+    val (e, n) = insToEnu(Vec3(f.x, f.y, 0.0), declinationDeg)
+    return (Math.toDegrees(atan2(e, n)) + 360.0) % 360.0
+}
+
 /** Inversa de [GeoReference.toEnu] en horizontal (es lineal: la escala sale de un grado de cada eje). */
 fun enuToLatLon(geo: GeoReference, e: Double, n: Double): Pair<Double, Double> {
     val mPerDegLat = geo.toEnu(geo.lat0 + 1.0, geo.lon0, geo.alt0).y

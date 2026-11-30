@@ -37,6 +37,10 @@ data class SectorState(val index: Int, val timeMs: Long?, val deltaMs: Long?, va
  *   doble es justo una vuelta real.
  * - Sin rumbo, la primera pasada a ≤ 15 m del punto con > 3 m/s fija el rumbo y abre la vuelta 1. El rumbo es el
  *   del fix si lo trae; si no, el eje de las posiciones de los últimos 20 m (una base corta con ruido engaña).
+ *   Parado a ≤ 15 m del punto, el rumbo del morro del kart (montaje del INS, `noseHeadingDeg`) también lo fija.
+ * - Largada parada sobre la línea: si antes de la vuelta 1 el kart estuvo quieto (< 0,5 m/s) a ≤ 15 m del punto y,
+ *   sin haber cruzado (salió por delante, o cruzó a ≤ 3 m/s), ya pasó la línea a > 3 m/s dentro de los primeros
+ *   30 m, la vuelta 1 abre en el último instante quieto (la largada).
  * - Sectores: 3 tramos por distancia, cortados en 1/3 y 2/3 de la primera vuelta cerrada. Si después aparece una
  *   más corta que el 85 % de ella (la primera era doble por un cruce perdido), los cortes se rehacen una sola vez
  *   con esa y se recalculan los sectores de las vueltas ya cerradas; con 2 vueltas que confirman la longitud (±15 %)
@@ -85,13 +89,16 @@ class LapTimer(
     private var shortestLapM: Double? = null
     private var odoM = 0.0
     private val recent = ArrayDeque<OdoPoint>()
+    /** Último instante quieto cerca de la línea antes de la vuelta 1 (largada parada), con el odómetro. */
+    private var stillNs: Long? = null
+    private var stillOdoM = 0.0
 
     /** Número de la última vuelta cerrada (con [lapOffset]); [lapOffset] si todavía no cerró ninguna. */
     val lastLapNumber: Int get() = laps.lastOrNull()?.number ?: lapOffset
 
     /** Devuelve la vuelta cerrada, si esta posición cerró una. */
-    fun onPosition(tNs: Long, p: P2, speedMps: Double, headingDeg: Double?): Lap? =
-        step(tNs, p, speedMps, headingDeg, detect = true)
+    fun onPosition(tNs: Long, p: P2, speedMps: Double, headingDeg: Double?, noseHeadingDeg: Double? = null): Lap? =
+        step(tNs, p, speedMps, headingDeg, detect = true, noseHeadingDeg = noseHeadingDeg)
 
     /**
      * Toma esta posición como la anterior sin buscar un cruce en el tramo que llega a ella: para un cambio de
@@ -102,12 +109,18 @@ class LapTimer(
         step(tNs, p, speedMps, null, detect = false)
     }
 
-    private fun step(tNs: Long, p: P2, speedMps: Double, headingDeg: Double?, detect: Boolean): Lap? {
+    private fun step(tNs: Long, p: P2, speedMps: Double, headingDeg: Double?, detect: Boolean,
+                     noseHeadingDeg: Double? = null): Lap? {
         val pr = prev
         if (pr != null && tNs <= pr.tNs) return null   // fuera de orden o repetido
         prev = Fix(tNs, p, speedMps)
+        val nearLine = hypot(p.e - center.e, p.n - center.n) <= LEARN_RADIUS_M
+        if (detect && line.headingDeg == null && noseHeadingDeg != null && nearLine) {
+            line = FinishLines.withHeading(line, noseHeadingDeg)
+        }
         if (pr == null) {
             remember(p)
+            trackStill(tNs, speedMps, nearLine)
             return null
         }
 
@@ -135,7 +148,33 @@ class LapTimer(
         }
         lapDistM += incM
         if (lapNumber > 0) trace.add(TracePoint(tNs - lapStartNs, lapDistM))
+        if (detect) {
+            trackStill(tNs, speedMps, nearLine)
+            standingStart(tNs, p, speedMps)
+        }
         return null
+    }
+
+    private fun trackStill(tNs: Long, speedMps: Double, nearLine: Boolean) {
+        if (lapNumber > 0) { stillNs = null; return }
+        if (speedMps < STILL_MPS) {
+            if (nearLine) { stillNs = tNs; stillOdoM = odoM } else stillNs = null
+        } else if (odoM - stillOdoM > START_MAX_M) {
+            stillNs = null
+        }
+    }
+
+    /** Largada parada (ver la clase): abre la vuelta 1 en el último instante quieto. */
+    private fun standingStart(tNs: Long, p: P2, speedMps: Double) {
+        val s0 = stillNs ?: return
+        val hd = line.headingDeg ?: return
+        if (lapNumber > 0 || speedMps <= MIN_CROSS_SPEED_MPS || odoM - stillOdoM > START_MAX_M) return
+        val r = Math.toRadians(hd)
+        if ((p.e - center.e) * sin(r) + (p.n - center.n) * cos(r) < 0) return   // todavía detrás de la línea
+        onCross(s0, 0.0)
+        lapDistM = odoM - stillOdoM
+        trace.add(TracePoint(tNs - lapStartNs, lapDistM))
+        stillNs = null
     }
 
     fun state(nowNs: Long): LapState {
@@ -366,6 +405,10 @@ class LapTimer(
         /** Base para el rumbo aprendido sin heading en el fix. */
         const val HEADING_BASE_M = 20.0
         const val HEADING_MIN_BASE_M = 10.0
+        /** Por debajo de esto el kart está quieto (largada parada). */
+        const val STILL_MPS = 0.5
+        /** Distancia máxima recorrida desde la largada para abrir la vuelta 1 en ella. */
+        const val START_MAX_M = 30.0
         /** Tope de posiciones recordadas para el rumbo (parado no avanza el odómetro y la cola crecería). */
         const val MAX_RECENT = 400
     }

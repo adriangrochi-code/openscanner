@@ -65,4 +65,16 @@ class InsGeoTest {
         t.afterGnss(true, false, true, false, null, null)
         assertNull(t.offset)
     }
+
+    @Test fun forwardHeadingFromMountAndAttitude() {
+        // Kart girado 30° a la izquierda del norte (hacia el oeste): rumbo 330°. Con declinación 5° E: 335°.
+        val q = Quat.fromRotationVector(Vec3(0.0, 0.0, Math.toRadians(30.0)))
+        assertEquals(330.0, forwardHeadingDeg(q, Vec3(1.0, 0.0, 0.0), 0.0)!!, 1e-6)
+        assertEquals(335.0, forwardHeadingDeg(q, Vec3(1.0, 0.0, 0.0), 5.0)!!, 1e-6)
+        // Teléfono montado de canto: adelante del kart = −Y del teléfono.
+        assertEquals(330.0, forwardHeadingDeg(q * Quat.fromRotationVector(Vec3(0.0, 0.0, Math.PI / 2)),
+            Vec3(0.0, -1.0, 0.0), 0.0)!!, 1e-6)
+        // Adelante casi vertical: sin rumbo.
+        assertNull(forwardHeadingDeg(Quat.IDENTITY, Vec3(0.0, 0.0, 1.0), 0.0))
+    }
 }

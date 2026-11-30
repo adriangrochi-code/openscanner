@@ -228,6 +228,79 @@ class LapTimerTest {
         assertNull("fuera de tolerancia: sin sectores", t.sectorTimesMs(4))
     }
 
+    /**
+     * Largada parada en la línea: [stillS] s quieto en s = [startS] (con ruido de GPS de ±[noise] m y velocidad 0),
+     * luego acelera a 4 m/s² hasta 15 m/s por el óvalo. 10 Hz. Devuelve las vueltas cerradas hasta [toS].
+     */
+    private fun standingStart(t: LapTimer, startS: Double, toS: Double, stillS: Int = 5, noise: Double = 0.0,
+                              passHeading: Boolean = true, nose: Double? = null, seed: Long = 11): List<Lap> {
+        val rnd = Random(seed)
+        val out = ArrayList<Lap>()
+        val dt = 100_000_000L
+        var tNs = 0L
+        repeat(stillS * 10) {
+            val (p, _) = Oval.at(startS)
+            t.onPosition(tNs, P2(p.e + rnd.nextGaussian() * noise, p.n + rnd.nextGaussian() * noise), 0.0, null, nose)
+            tNs += dt
+        }
+        var s = startS; var v = 0.0
+        while (s < toS) {
+            v = minOf(15.0, v + 4.0 * dt / 1e9)
+            s += v * dt / 1e9
+            val (p, h) = Oval.at(s)
+            t.onPosition(tNs, P2(p.e + rnd.nextGaussian() * noise, p.n + rnd.nextGaussian() * noise), v,
+                if (passHeading && v > 1.0) h else null, nose)?.let { out += it }
+            tNs += dt
+        }
+        return out
+    }
+
+    @Test fun standingStartAheadOfMarkedLineOpensLap1() {
+        // Línea marcada parado (sin rumbo) y el kart sale 1 m por delante: nunca la cruza al salir, pero la vuelta 1
+        // abre en la largada (5 s).
+        val t = LapTimer(northLine(heading = null))
+        val laps = standingStart(t, startS = 1.0, toS = 310.0)
+        assertEquals(1, laps.size)
+        assertEquals(1, laps[0].number)
+        assertEquals(5.0e9, laps[0].startNs.toDouble(), 0.15e9)
+        assertEquals(0.0, t.line.headingDeg!!, 1.0)
+    }
+
+    @Test fun standingStartJustBehindLineWithHeadingOpensLap1() {
+        // Línea con rumbo (guardada) y el kart 1 m detrás: cruza a 2,8 m/s (< 3 m/s, no contaría). Abre en la largada.
+        val t = LapTimer(northLine())
+        val laps = standingStart(t, startS = -1.0, toS = 310.0)
+        assertEquals(1, laps.size)
+        assertEquals(5.0e9, laps[0].startNs.toDouble(), 0.15e9)
+    }
+
+    @Test fun standingStartWithNoisyGpsOpensLap1Once() {
+        for (seed in 0..4) {
+            val t = LapTimer(northLine(heading = null))
+            val laps = standingStart(t, startS = 0.0, toS = 910.0, noise = 2.0, passHeading = false, seed = seed.toLong())
+            assertEquals("semilla $seed", listOf(1, 2, 3), laps.map { it.number })
+        }
+    }
+
+    @Test fun startFarBehindLineCountsAtTheCrossing() {
+        // A 30 m de la línea (fuera del radio de largada): la vuelta 1 abre al cruzarla, como siempre.
+        val t = LapTimer(northLine())
+        val laps = standingStart(t, startS = -30.0, toS = 310.0)
+        assertEquals(1, laps.size)
+        assertTrue("abrió a ${laps[0].startNs / 1e9} s", laps[0].startNs > 8_000_000_000L)
+    }
+
+    @Test fun noseHeadingSetsLineHeadingWhileStill() {
+        // Rumbo del morro (montaje del INS) parado sobre la línea: la línea lo toma sin moverse.
+        val t = LapTimer(northLine(heading = null))
+        for (i in 0 until 10) t.onPosition(i * 100_000_000L, P2(0.0, 0.5), 0.0, null, noseHeadingDeg = 2.0)
+        assertEquals(2.0, t.line.headingDeg!!, 1e-9)
+        // Lejos de la línea no.
+        val far = LapTimer(northLine(heading = null))
+        far.onPosition(0, P2(0.0, 40.0), 0.0, null, noseHeadingDeg = 2.0)
+        assertNull(far.line.headingDeg)
+    }
+
     @Test fun passingOutsideHalfWidthNotCounted() {
         val t = LapTimer(northLine())
         val laps = Oval.drive(t, -50.0, 910.0, 50, offsetE = 10.5) { _, _ -> 15.0 }
