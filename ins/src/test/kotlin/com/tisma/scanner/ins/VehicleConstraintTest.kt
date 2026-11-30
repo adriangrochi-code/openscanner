@@ -33,22 +33,32 @@ class VehicleConstraintTest {
         val without = outageError(noConstraint)
         println("Error final tras 20 s sin GNSS: con restricción $with m, sin ella $without m")
         assertTrue("con restricción $with m (sin ella $without m)", with < 20.0)
+        // Margen holgado (5,3 m frente a 65 m, 12×): la proporción no depende de la semilla.
         assertTrue("con restricción $with m, sin ella $without m", with < without / 3.0)
     }
 
     /**
      * Igual, con el teléfono girado (70° de cabeceo, 90° de balanceo y 40° de guiñada respecto al
-     * kart): al nivelar, el rumbo del INS sale errado y, sin brújula, sólo el GNSS lo corrige.
+     * kart): al nivelar, el rumbo del INS sale errado y, sin brújula, sólo el GNSS lo corrige. Sin
+     * rumbo GNSS no hay posición ni velocidad horizontal del GNSS, y el error se va a cientos de m:
+     * esta prueba también vigila el rumbo.
+     *
+     * Sin proporción con el caso sin restricción: con este montaje el sesgo se proyecta distinto
+     * y el error sin restricción varía mucho con la semilla (20,7 m con la 11 y 4 vueltas; 8,7 m
+     * con 7 vueltas), así que una proporción sería cuestión de suerte. Cotas absolutas: el error
+     * final (incluye ~2-6 m del ruido del primer fix, que fija el origen) y la deriva DURANTE el
+     * corte (medida: 0,45 m; sin restricción, 24,7 m).
      */
-    @Test fun outageDriftSmallerWithConstraintRotatedMountWithoutCompass() {
+    @Test fun outageDriftSmallWithConstraintRotatedMountWithoutCompass() {
         val mount = Quat.fromRotationVector(Vec3(0.0, 0.0, Math.toRadians(40.0))) *
             Quat.fromRotationVector(Vec3(Math.PI / 2, 0.0, 0.0)) *
             Quat.fromRotationVector(Vec3(0.0, Math.toRadians(70.0), 0.0))
-        val with = outageError(VehicleOptions(lateralSigma = 0.5), mount)
-        val without = outageError(noConstraint, mount)
-        println("Montaje girado, error final tras 20 s sin GNSS: con restricción $with m, sin ella $without m")
+        val (with, withDrift) = outage(VehicleOptions(lateralSigma = 0.5), mount = mount)
+        val (without, withoutDrift) = outage(noConstraint, mount = mount)
+        println("Montaje girado, error final tras 20 s sin GNSS: con restricción $with m (deriva $withDrift m), " +
+            "sin ella $without m (deriva $withoutDrift m)")
         assertTrue("con restricción $with m (sin ella $without m)", with < 20.0)
-        assertTrue("con restricción $with m, sin ella $without m", with < without / 3.0)
+        assertTrue("deriva con restricción $withDrift m (sin ella $withoutDrift m)", withDrift < 3.0)
     }
 
     /**
