@@ -16,6 +16,13 @@ Branch `scanner/next`. Newest first. Each entry says what was done, what was tes
   BUNDLED_DLLS.txt still says what would be owed if that ever changed. The scanner app stays AGPL-3.0; the LICENSE
   file waits for the owner's direct confirmation.
 
+## 2026-11-30: INS en modo vehículo
+
+- Modo vehículo del INS (:ins, `VehicleOptions`): sin brújula, montaje del teléfono aprendido, restricción no
+  holonómica y rumbo con el GPS (350aa3a). En simulación (KartSim, óvalo a 20 m/s, vibración 1,5 m/s²), 20 s sin
+  GNSS: 5,3 m con restricción y 65,4 m sin ella (montaje girado 70°/90°/40°: 6,2 m y 19,1 m); rumbo inicial errado
+  40° (o 110° por el montaje) queda < 0,61° tras 30 s. Sin probar en un kart real.
+
 ## 2026-11-06: scale bias, cloud upload in the background
 
 - Mat scale: AprilTag corner refinement instead of cornerSubPix (5ac5396): +0.4 % -> +0.03 to +0.06 % in synthetic
