@@ -29,6 +29,8 @@ class StrapdownIns(
     historyCapacity: Int = 20_000,
     /** false = navegación inercial "libre" (sin ZUPT/ZARU): sólo para medir la deriva bruta. */
     private val zuptEnabled: Boolean = true,
+    /** Ajustes de vehículo (kart). null = escáner de mano, comportamiento de siempre. */
+    val vehicle: VehicleOptions? = null,
 ) {
     /** Sesgo del giróscopo medido en la prueba de quietud: se aplica en cada reset. */
     @Volatile var gyroBiasPrior: Vec3 = Vec3.ZERO
@@ -61,6 +63,8 @@ class StrapdownIns(
     private var lastMag: Vec3? = null
     private var stillCount = 0
     private var stationary = false
+    /** Instante (reloj de los sensores) del último fix GNSS con velocidad >= zuptMaxSpeed. */
+    private var lastFastGnssNs = Long.MIN_VALUE / 2
 
     /** Varianza (m²) de la posición INS, la que estima el Kalman. */
     val positionVariance get() = synchronized(this) { kf.positionVariance }
@@ -77,7 +81,7 @@ class StrapdownIns(
         prevAccelT = -1; prevAccel = null; lastAccelT = -1; lastAccel = null; pendingGyro.clear()
         kf.reset(accelBiasPrior); vo.reset(); gaps = 0
         winPos = 0; winFill = 0
-        stillCount = 0; stationary = false; history.clear()
+        stillCount = 0; stationary = false; history.clear(); lastFastGnssNs = Long.MIN_VALUE / 2
         geo = null; gnssUpdates = 0
     }
 
@@ -97,6 +101,7 @@ class StrapdownIns(
             // Anclar el origen ENU a la posición INS actual.
             originOffset = kf.p
         }
+        if (vehicle != null && speedMps != null && speedMps >= vehicle.zuptMaxSpeed) lastFastGnssNs = lastAccelT
         val enu = g.toEnu(lat, lon, alt)
         val meas = enuToIns(enu.x, enu.y, enu.z) + originOffset
         if (gnssUpdates++ == 0) return
@@ -205,6 +210,7 @@ class StrapdownIns(
     }
 
     @Synchronized fun onMag(tNs: Long, m: Vec3) {
+        if (vehicle != null && !vehicle.useMagnetometer) return
         lastMag = m
         // Primer campo válido: rumbo inicial de la brújula, sin convergencia lenta.
         if (filter.isInitialized && !filter.yawAligned) filter.alignYaw(m)
@@ -234,7 +240,7 @@ class StrapdownIns(
         if (dt > MAX_GAP_S) {
             // Hueco en los sensores (segundo plano, sistema ocupado): no se integra a ciegas.
             // La velocidad pasa a ser desconocida hasta el próximo reposo (ZUPT) o medida.
-            kf.velocityUnknown(GAP_SPEED_STD)
+            if (vehicle != null) kf.velocityUncertain(vehicle.gapSpeedStd) else kf.velocityUnknown(GAP_SPEED_STD)
             stillCount = 0; stationary = false; winFill = 0
             gaps++
             return
@@ -259,7 +265,11 @@ class StrapdownIns(
         aWin[winPos] = aCorr.norm(); wWin[winPos] = (wNow - filter.gyroBias).norm()
         gxWin[winPos] = wNow.x; gyWin[winPos] = wNow.y; gzWin[winPos] = wNow.z
         winPos = (winPos + 1) % WINDOW; if (winFill < WINDOW) winFill++
-        val still = winFill == WINDOW && run {
+        // Vehículo: a velocidad de crucero sin baches el sensor "parece" quieto; sólo se está
+        // parado si ni el filtro ni el GNSS (último segundo) dicen que hay movimiento.
+        val vehicleMoving = vehicle != null &&
+            (kf.v.norm() >= vehicle.zuptMaxSpeed || tNs - lastFastGnssNs < 1_000_000_000L)
+        val still = !vehicleMoving && winFill == WINDOW && run {
             var m = 0.0; var m2 = 0.0; var wm = 0.0
             for (i in 0 until WINDOW) { m += aWin[i]; m2 += aWin[i] * aWin[i]; wm += wWin[i] }
             m /= WINDOW; wm /= WINDOW
@@ -273,7 +283,7 @@ class StrapdownIns(
         stationary = zuptEnabled && stillCount >= zuptMinSamples
         if (stationary) {
             // ZUPT: velocidad nula como medida del Kalman (corrige también posición y sesgo).
-            kf.predict(filter.q, accel, dt, MAX_SPEED)
+            kf.predict(filter.q, accel, dt, vehicle?.maxSpeed ?: MAX_SPEED)
             kf.zeroVelocity(ZUPT_SIGMA)
             // ZARU lento (τ ≈ 2 s): el pulso de la mano (7-10 Hz) se promedia casi del todo.
             // Uno rápido metía el temblor en el sesgo del giróscopo, eso inclinaba la actitud en
@@ -282,7 +292,7 @@ class StrapdownIns(
             if ((wMean - filter.gyroBias).norm() < ZARU_MAX_RATE) filter.zaru(wNow, ZARU_ALPHA)
         } else {
             // Una mano no mueve el móvil a más de ~2 m/s: el Kalman lo limita.
-            kf.predict(filter.q, accel, dt, MAX_SPEED)
+            kf.predict(filter.q, accel, dt, vehicle?.maxSpeed ?: MAX_SPEED)
         }
         push(InsState(tNs, filter.q, kf.p, kf.v, stationary))
     }

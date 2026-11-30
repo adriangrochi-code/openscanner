@@ -114,6 +114,19 @@ class TranslationKalman(
         }
     }
 
+    /**
+     * Hueco en los sensores en un vehículo: la velocidad se CONSERVA (a 25 m/s no pasa a 0 en
+     * 0,3 s), pero se suma `extraStd`² a su varianza y se borran sus correlaciones.
+     */
+    fun velocityUncertain(extraStd: Double) {
+        prevAccel = null
+        for (i in 3..5) {
+            val d = P[i * dim + i]
+            for (j in 0 until dim) { P[i * dim + j] = 0.0; P[j * dim + i] = 0.0 }
+            P[i * dim + i] = d + extraStd * extraStd
+        }
+    }
+
     /** Medida de la componente de la velocidad a lo largo de `dir` (unitario, mundo). */
     fun velocityAlong(dir: Vec3, value: Double, sigma: Double) {
         val h = DoubleArray(dim)
