@@ -16,6 +16,52 @@ Branch `scanner/next`. Newest first. Each entry says what was done, what was tes
   BUNDLED_DLLS.txt still says what would be owed if that ever changed. The scanner app stays AGPL-3.0; the LICENSE
   file waits for the owner's direct confirmation.
 
+## 2026-11-30: kart app 0.2, final review fixes
+
+- Automatic finish line: no longer placed at the first point above 5 m/s (usually the pits, so a session could get
+  zero laps). `LoopCloser` drops a crumb every 2 m and, after more than 200 m and 20 s, when the kart comes back within
+  15 m of an earlier crumb with a heading within 30 deg, places the line at the current position (always on track)
+  with the travel heading. That first loop does not count; lap 1 opens at the closure. No loop, no line. Grid hint:
+  "Se fija sola al cerrar la primera vuelta; mejor marcala".
+- Missed crossing on lap 1: the anti-phantom distance guard is now max(50 m, 0.4 x the shortest closed lap) (0.4, not
+  the 0.5 the review suggested: half a double lap is exactly one real lap, so 0.5 drops every later lap on a coin
+  flip). Sector cuts come from the first lap and are re-derived once if a lap shorter than 85 % of it appears (the
+  first one was a double); earlier laps' sectors are recomputed then. Two laps within 15 % freeze the cuts. A lap
+  outside +-15 % of the cuts' lap has no sectors (no fake best sectors).
+- Marking the line: only fixes with accuracy <= 8 m and standing still count; it ends as soon as the last 5 are within
+  4 m of their mean, waiting up to 15 s. Otherwise "GPS impreciso, esperá y volvé a marcar" (or "Sin GPS" if no fix at
+  all). tracks.json is written (fsync) on a background executor, as is the saved-line lookup on the first position.
+- Standing start from a line with no heading: the line takes the kart's nose heading (mount forward through the INS
+  attitude, only once the INS heading is aligned) while standing on it, and before lap 1, a kart that stood still
+  on the line (within +-8 m along it and inside the half width sideways, so not in the pits beside it) and then passes
+  it above 3 m/s within 30 m opens lap 1 at the departure instant, even if it never "crossed" (started ahead of the
+  line, or crossed below 3 m/s). The learned heading is saved back to tracks.json (`finish_line_heading` event).
+- 0-100 on the real INS path: new `AccelInsSimTest` drives `StrapdownIns(VehicleOptions())` with the copied
+  `KartSim` and feeds `AccelTimer` like `RecordingService` (50 Hz, same speed and longitudinal accel). Findings and
+  fixes: the first launch of a session was never measured (the mount learns "forward" from that very push, so the
+  longitudinal accel was 0): without a mount the horizontal linear accel magnitude is used. With strong idle
+  vibration (sigma 1.5 m/s2) the INS `stationary` flickers and the timer never armed: it also arms at < 0.3 m/s with no
+  acceleration. Before heading alignment the INS does not fuse GNSS velocity and drifted (0-100 up to 0.21 s short):
+  the speed fed to the timer is pulled to the GNSS Doppler (tau 0.5 s, above 3 m/s, only until aligned). t0 uses a
+  0.1 s smoothed accelerometer (the 0.2 s display one made it 40-80 ms late). Max error over 30 runs (5 seeds x
+  vibration 0.05/0.5/1.5 x {4 m/s2, 2.5 m/s2 with the phone rotated 90 deg and tilted 15 deg}): 0.067 s for 0-50,
+  0.052 s for 0-100. No GNSS latency in the simulator.
+- Minor: live delta no longer blanks near the end of the lap (past the best lap's distance it compares with its end);
+  two lines more than 150 m apart (was 500 m) are different tracks; the session detail shows an error instead of
+  crashing on an unreadable session; the grid's "guardada" is re-evaluated each time the grid shows, after marking and
+  when a fresh location arrives (the grid now asks for one); HUD numbers ignore the system font scale and the speed
+  shrinks to fit its column.
+- Tested: `:kart:testDebugUnitTest` 178 tests, `:ins:test` 61, `:kart:assembleDebug`, `:app:assembleDebug`. `:ins` not
+  modified. Screens compiled only (no Robolectric). Nothing run on a phone.
+- **To verify on track**: (1) without marking, drive out of the pits: "finish_line_auto" in events.csv after the
+  first full lap, and laps from then on; (2) mark the line standing on it: it should say "guardada" within ~5-15 s, or
+  "GPS impreciso" under trees/roof; start a session standing on the line: lap 1 should open at departure, and the next
+  session's tracks.json line should have a heading; (3) 0-100 from the grid, including the very first launch of a
+  session, and compare with a reference if available; watch for a run not armed at idle (vibration) and for the chip
+  value vs. feel; (4) a lap where you go wide of the line: the next laps must still count and sectors stay sane;
+  (5) with a large system font, the HUD speed and left column must not clip; (6) a second circuit within a few hundred
+  metres keeps its own line.
+
 ## 2026-11-30: kart app 0.2 (laps, sectors, delta, 0-100, camera in the HUD centre)
 
 - HUD (landscape, mockup `Main`): three columns 170 dp | camera | 150 dp. Left: "VUELTA n" and the running lap time,
