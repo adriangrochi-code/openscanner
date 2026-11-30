@@ -48,7 +48,13 @@ private val BestRowBg = Color(0xFF12301F)
 @Composable
 fun SessionDetailScreen(s: SessionSummary, onBack: () -> Unit) {
     var detail by remember(s.dir) { mutableStateOf<SessionDetail?>(null) }
-    LaunchedEffect(s.dir) { detail = withContext(Dispatchers.IO) { readSessionDetail(s.dir) } }
+    var error by remember(s.dir) { mutableStateOf<String?>(null) }
+    LaunchedEffect(s.dir) {
+        // Una sesión dañada (archivo cortado, disco lleno) no tira la app: se avisa y se puede volver.
+        withContext(Dispatchers.IO) { runCatching { readSessionDetail(s.dir) } }
+            .onSuccess { detail = it }
+            .onFailure { error = "No se pudo leer la sesión: ${it.message ?: it.javaClass.simpleName}" }
+    }
     val d = detail
     LazyColumn(
         Modifier
@@ -68,6 +74,7 @@ fun SessionDetailScreen(s: SessionSummary, onBack: () -> Unit) {
             }
         }
         when {
+            error != null -> item { Text(error!!, color = KartColors.Estimated, fontSize = 14.sp) }
             d == null -> item { Text("Leyendo…", color = KartColors.Secondary, fontSize = 14.sp) }
             else -> {
                 item { SummaryCards(d) }
