@@ -74,15 +74,14 @@ class LapTimer(line: FinishLine, private val frame: LocalFrame = LocalFrame(line
         if (pr != null && tNs <= pr.tNs) return null   // fuera de orden o repetido
         prev = Fix(tNs, p, speedMps)
         if (pr == null) {
-            recent.addLast(OdoPoint(p, odoM))
+            remember(p)
             return null
         }
 
         val dtNs = tNs - pr.tNs
         val incM = (pr.speedMps + speedMps) / 2.0 * dtNs / 1e9
         odoM += incM
-        recent.addLast(OdoPoint(p, odoM))
-        while (recent.size > 2 && recent[1].odoM < odoM - HEADING_BASE_M) recent.removeFirst()
+        remember(p)
         if (line.headingDeg == null) learnHeading(p, speedMps, headingDeg)
 
         val f = crossingFraction(pr.p, p)
@@ -152,6 +151,14 @@ class LapTimer(line: FinishLine, private val frame: LocalFrame = LocalFrame(line
         val first = recent.first().p; val last = recent.last().p
         if (ue * (last.e - first.e) + un * (last.n - first.n) < 0) { ue = -ue; un = -un }
         return Math.toDegrees(atan2(ue, un))
+    }
+
+    /** Guarda la posición para aprender el rumbo; sólo mientras la línea no lo tenga, y con tope (parado no crece). */
+    private fun remember(p: P2) {
+        if (line.headingDeg != null) { recent.clear(); return }
+        recent.addLast(OdoPoint(p, odoM))
+        while (recent.size > 2 && recent[1].odoM < odoM - HEADING_BASE_M) recent.removeFirst()
+        while (recent.size > MAX_RECENT) recent.removeFirst()
     }
 
     /** Fracción del segmento a→b donde cruza la línea hacia delante, o null. */
@@ -283,5 +290,7 @@ class LapTimer(line: FinishLine, private val frame: LocalFrame = LocalFrame(line
         /** Base para el rumbo aprendido sin heading en el fix. */
         const val HEADING_BASE_M = 20.0
         const val HEADING_MIN_BASE_M = 10.0
+        /** Tope de posiciones recordadas para el rumbo (parado no avanza el odómetro y la cola crecería). */
+        const val MAX_RECENT = 400
     }
 }
