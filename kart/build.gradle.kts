@@ -34,16 +34,17 @@ android {
     buildFeatures {
         compose = true
     }
-    testOptions {
-        unitTests {
-            // Robolectric necesita los recursos para renderizar Compose en los tests de pantalla.
-            isIncludeAndroidResources = true
-            all {
-                it.systemProperty("robolectric.graphicsMode", "NATIVE")
-                it.maxHeapSize = "2g"
-            }
-        }
-    }
+}
+
+// Las pruebas reutilizan el simulador de :ins (KartSim.kt) sin duplicarlo: se copia al compilar.
+val copyKartSim by tasks.registering(Copy::class) {
+    from(rootProject.file("ins/src/test/kotlin/com/tisma/scanner/ins/KartSim.kt"))
+    into(layout.buildDirectory.dir("generated/kartSim/com/tisma/scanner/ins"))
+}
+
+android.sourceSets.getByName("test").java.srcDir(layout.buildDirectory.dir("generated/kartSim"))
+tasks.configureEach {
+    if (name.startsWith("compile") && name.endsWith("UnitTestKotlin")) dependsOn(copyKartSim)
 }
 
 dependencies {
@@ -67,9 +68,7 @@ dependencies {
     implementation("androidx.camera:camera-view:$camerax")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.14.1")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.32.2")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.32.2")
+    // Robolectric y Roborazzi (isIncludeAndroidResources, robolectric.graphicsMode) vuelven con las pruebas de pantalla de la Tarea 5.
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

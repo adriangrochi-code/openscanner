@@ -1,0 +1,85 @@
+package com.tisma.kart.session
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
+import java.io.StringWriter
+import java.io.Writer
+
+class SessionRoundTripTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private fun fix(i: Int) = FixRow(
+        tNs = 1_000L * i, provider = "gps", lat = -34.87 + i * 1e-6, lon = -56.11 - i * 1e-6,
+        altM = if (i % 3 == 0) null else 30.0 + i / 7.0,
+        hAccM = if (i % 4 == 0) null else 2.0 / 3.0,
+        vAccM = null, speedMps = if (i % 2 == 0) i * 0.1 else null,
+        speedAccMps = 0.2, bearingDeg = if (i % 5 == 0) null else 359.123456789,
+    )
+
+    @Test fun roundTripKeepsEveryRow() {
+        val dir = tmp.newFolder("s")
+        val imu = (0 until 1000).map { ImuRow(it * 2_500_000L, if (it % 2 == 0) "accel" else "gyro", it / 3.0, -it * 0.1, 9.80665 + 1e-9 * it) }
+        val fixes = (0 until 10).map(::fix)
+        val meta = SessionMeta("0.1.0", "Pixel \"7\", test", listOf("accel", "gyro"), listOf("pressure"), 123_456_789_012L, "2026-11-30T10:00:00Z")
+        SessionWriter(dir).use { w ->
+            imu.forEach { w.imu(it.tNs, it.type, it.x, it.y, it.z) }
+            fixes.forEach(w::fix)
+            w.event(1, "start"); w.event(2, "gps_lost", "sin, señal"); w.event(3, "stop")
+            w.meta(meta)
+            assertFalse(w.failed)
+        }
+        val r = SessionReader(dir)
+        assertEquals(imu, r.imu().toList())
+        assertEquals(fixes, r.fixes().toList())
+        assertEquals(listOf(EventRow(1, "start", ""), EventRow(2, "gps_lost", "sin; señal"), EventRow(3, "stop", "")), r.events().toList())
+        assertEquals(meta, r.meta())
+    }
+
+    @Test fun metaListsMissingSensors() {
+        val dir = tmp.newFolder("m")
+        val meta = SessionMeta("1", "d", listOf("accel"), listOf("pressure"), 5L, "t")
+        SessionWriter(dir).use { it.meta(meta) }
+        assertEquals(listOf("pressure"), SessionReader(dir).meta()!!.missing)
+    }
+
+    @Test fun truncatedLastLineIsIgnored() {
+        val dir = tmp.newFolder("t")
+        SessionWriter(dir).use { w -> repeat(10) { w.imu(it * 100L, "accel", 1.5, 2.5, 3.5) } }
+        val f = File(dir, "imu.csv")
+        val bytes = f.readBytes()
+        // Cortar a mitad de la última línea (que acaba en "3.5\n"): quitar "5.3\n" + algo más.
+        f.writeBytes(bytes.copyOf(bytes.size - 5))
+        val rows = SessionReader(dir).imu().toList()
+        assertEquals(9, rows.size)
+        assertEquals(800L, rows.last().tNs)
+    }
+
+    @Test fun writerStopsCleanlyOnIoError() {
+        val dir = tmp.newFolder("e")
+        var written = 0
+        val w = SessionWriter(dir, flushEveryMs = 0, openWriter = { file ->
+            object : Writer() {
+                val real = file.writer()
+                override fun write(cbuf: CharArray, off: Int, len: Int) {
+                    if (written >= 5) throw IOException("disco lleno")
+                    real.write(cbuf, off, len)
+                }
+                override fun flush() { real.flush() }
+                override fun close() { real.close() }
+            }
+        })
+        for (i in 0 until 20) { w.imu(i.toLong(), "accel", 1.0, 2.0, 3.0); written++ }
+        assertTrue(w.failed)
+        w.imu(99, "accel", 0.0, 0.0, 0.0); w.event(1, "x"); w.meta(SessionMeta("a", "b", emptyList(), emptyList(), 0, "c"))
+        w.close()
+        val rows = SessionReader(dir).imu().toList()
+        assertTrue(rows.isNotEmpty() && rows.size < 20)
+        assertEquals(rows.indices.map { it.toLong() }, rows.map { it.tNs })
+    }
+}
