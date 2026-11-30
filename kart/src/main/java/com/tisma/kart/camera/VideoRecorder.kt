@@ -107,22 +107,27 @@ class VideoRecorder(private val context: Context, private val lifecycleOwner: Li
                 .firstOrNull { info != null && QualitySelector.isQualitySupported(info, it) } ?: Quality.HD
             val fps = if (info == null) 30 else chooseFps(
                 info.supportedFrameRateRanges.map { it.lower to it.upper })
-            val recorder = Recorder.Builder()
-                .setQualitySelector(QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality)))
-                .build()
-            val capture = VideoCapture.Builder(recorder)
-                .setTargetFrameRate(Range(fps, fps))
-                .build()
             val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
             // Reenlazar mataría una grabación en curso: se para antes y queda registrado.
             if (recording != null) { stopReason = "rebind"; recording?.stop() }
-            runCatching {
+            /** Enlaza con [targetFps] fijo, o sin pedir cuadros por segundo si es null (≈30). */
+            fun bindWith(targetFps: Int?) {
+                val recorder = Recorder.Builder()
+                    .setQualitySelector(QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality)))
+                    .build()
+                val capture = VideoCapture.Builder(recorder)
+                    .apply { if (targetFps != null) setTargetFrameRate(Range(targetFps, targetFps)) }
+                    .build()
                 provider.unbindAll()
                 provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
                 videoCapture = capture
-                _quality.value = qualityLabel(if (quality == Quality.FHD) 1080 else 720, fps)
+                _quality.value = qualityLabel(if (quality == Quality.FHD) 1080 else 720, targetFps ?: 30)
                 _bindFailed.value = false
-            }.onFailure { _quality.value = ""; _bindFailed.value = true }
+            }
+            runCatching { bindWith(fps) }
+                // Si el equipo rechaza 60 fps con esta calidad, una vez más sin pedirlos.
+                .recoverCatching { if (fps == 60) bindWith(null) else throw it }
+                .onFailure { _quality.value = ""; _bindFailed.value = true }
           }.onFailure { _quality.value = ""; _bindFailed.value = true }   // fallo del proveedor: sin cámara, sin tumbar la app
         }, ContextCompat.getMainExecutor(context))
     }
