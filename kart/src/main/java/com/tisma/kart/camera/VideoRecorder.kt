@@ -36,6 +36,9 @@ fun stopDetail(stopRequested: Boolean, reason: String?, hasError: Boolean, error
     else -> "ok"
 }
 
+/** Cualquier corte no pedido vía stop() (incluido el rebind) cuenta como interrupción. */
+fun wasInterruptedCut(stopRequested: Boolean, reason: String?): Boolean = reason != null || !stopRequested
+
 /** Elige 60 fps si algún rango soportado lo alcanza; si no, 30. */
 fun chooseFps(ranges: Collection<Pair<Int, Int>>): Int =
     if (ranges.any { it.first <= 60 && it.second >= 60 }) 60 else 30
@@ -110,7 +113,7 @@ class VideoRecorder(private val context: Context, private val lifecycleOwner: Li
                             onEvent(SystemClock.elapsedRealtimeNanos(), "video_start", "")
                         is VideoRecordEvent.Finalize -> {
                             val detail = stopDetail(stopRequested, stopReason, ev.hasError(), ev.error)
-                            if (detail.startsWith("interrumpido") && stopReason == null) _wasInterrupted.value = true
+                            if (wasInterruptedCut(stopRequested, stopReason)) _wasInterrupted.value = true
                             onEvent(SystemClock.elapsedRealtimeNanos(), "video_stop", detail)
                             recording = null
                         }

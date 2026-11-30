@@ -11,4 +11,7 @@ class VideoRecorderTest {
     @Test fun paradaConError() = assertEquals("error 3", stopDetail(true, null, true, 3))
     @Test fun cortePorCiclo() = assertEquals("interrumpido (error 8)", stopDetail(false, null, true, 8))
     @Test fun corePorRebind() = assertEquals("interrumpido (rebind)", stopDetail(false, "rebind", false, 0))
+    @Test fun interrupcionRebind() = assertEquals(true, wasInterruptedCut(false, "rebind"))
+    @Test fun interrupcionCiclo() = assertEquals(true, wasInterruptedCut(false, null))
+    @Test fun paradaPedidaNoInterrumpe() = assertEquals(false, wasInterruptedCut(true, null))
 }
