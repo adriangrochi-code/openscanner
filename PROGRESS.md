@@ -19,10 +19,13 @@ Branch `scanner/next`. Newest first. Each entry says what was done, what was tes
 ## 2026-11-30: INS vehicle mode
 
 - INS vehicle mode (:ins, `VehicleOptions`): no compass, learned phone mount, non-holonomic constraint and heading
-  from the GPS (350aa3a). In simulation (KartSim, oval at 20 m/s), 20 s without GNSS at 1.5 m/s² vibration: 5.3 m
-  with the constraint and 65.4 m without it (mount rotated 70°/90°/40°: 6.2 m and 19.1 m). Heading at 0.5 m/s²
-  vibration: an initial error of 40° (or 110° from the mount) stays under 0.61° after 30 s. Not yet tried on a real
-  kart.
+  from the GPS (350aa3a). GNSS horizontal position/velocity is fused only once the heading is aligned with the GPS,
+  so any initial heading works (5cb4db7); the later heading correction is time-based (τ 7 s) and only when nearly
+  straight (58edaf1). In simulation (KartSim, oval at 20 m/s), 20 s without GNSS at 1.5 m/s² vibration: 5.3 m
+  with the constraint and 65.1 m without it (mount rotated 70°/90°/40°: 6.4 m and 20.7 m; drift during the outage
+  0.45 m and 24.7 m). Heading at 0.5 m/s² vibration: an initial error of 40° (or 110° from the mount, or 180° on a
+  slow launch) stays under 1.1° after 30 s; with 150 ms GNSS latency, under 0.7° on the straights. Not yet tried on
+  a real kart.
 
 ## 2026-11-06: scale bias, cloud upload in the background
 
