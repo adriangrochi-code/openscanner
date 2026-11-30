@@ -33,6 +33,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tisma.kart.hud.LocationAccess
 import com.tisma.kart.hud.elapsedText
+import com.tisma.kart.hud.finishLineChecklistText
+import com.tisma.kart.hud.finishMarkText
+import com.tisma.kart.record.FinishLineMark
 import com.tisma.kart.hud.gpsChecklistText
 import com.tisma.kart.record.GpsStatus
 import com.tisma.kart.record.LiveState
@@ -62,6 +65,9 @@ fun GridScreen(
     startEnabled: Boolean,
     onSessions: () -> Unit,
     onPreviewBounds: (Rect) -> Unit,
+    /** Hay una línea de meta guardada a ≤ 2 km de la última ubicación conocida. */
+    finishLineSaved: Boolean,
+    onMarkFinishLine: () -> Unit,
 ) {
     Column(
         Modifier
@@ -99,7 +105,14 @@ fun GridScreen(
             GpsRow(live, location)
             CameraRow(camera)
             StillRow(live)
+            CheckRow(
+                if (finishLineSaved) CheckState.DONE else CheckState.PENDING,
+                finishLineChecklistText(finishLineSaved),
+                hint = if (finishLineSaved) null else "Se fija sola en la primera pasada rápida, o marcala abajo",
+            )
         }
+
+        FinishLineButton(live.finishLineMark, onMark = onMarkFinishLine)
 
         Spacer(Modifier.height(8.dp))
 
@@ -130,6 +143,39 @@ fun GridScreen(
             ) {
                 Text("Sesiones", color = KartColors.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
+        }
+    }
+}
+
+/** «ESTOY EN LA LÍNEA DE META»: 5 s de GPS con el kart quieto sobre la línea; debajo, el resultado. */
+@Composable
+private fun FinishLineButton(mark: FinishLineMark, onMark: () -> Unit) {
+    val measuring = mark == FinishLineMark.Measuring
+    val active = !measuring
+    val shape = RoundedCornerShape(16.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .clip(shape)
+                .border(1.dp, if (active) KartColors.Info else KartColors.Border, shape)
+                .clickable(enabled = active, onClick = onMark),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "ESTOY EN LA LÍNEA DE META",
+                style = numberStyle(22.sp, FontWeight.SemiBold, if (active) KartColors.Info else KartColors.Secondary),
+                letterSpacing = 1.sp,
+            )
+        }
+        finishMarkText(mark)?.let { text ->
+            val color = when (mark) {
+                FinishLineMark.Saved -> KartColors.Gain
+                FinishLineMark.Measuring -> KartColors.Info
+                else -> KartColors.Estimated
+            }
+            Text(text, color = color, fontSize = 14.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
 }

@@ -82,6 +82,8 @@ class SessionListTest {
         assertNull(list[0].bestLapMs)
         assertEquals(2, list[1].lapCount)
         assertEquals(59_500L, list[1].bestLapMs)
+        assertNull(list[0].idealLapMs)
+        assertEquals(59_500L, list[1].idealLapMs)   // la única vuelta con sectores
     }
 
     @Test fun zipConTodosLosArchivosDeLaCarpeta() {

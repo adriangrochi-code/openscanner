@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.core.content.FileProvider
 import com.tisma.kart.record.RecordingService
 import com.tisma.kart.session.SessionSummary
 import com.tisma.kart.session.durationText
+import com.tisma.kart.session.lapsSummaryText
 import com.tisma.kart.session.listSessions
 import com.tisma.kart.session.sizeText
 import com.tisma.kart.session.zipDir
@@ -61,8 +63,15 @@ fun SessionsScreen(
 ) {
     val context = LocalContext.current
     var sessions by remember { mutableStateOf<List<SessionSummary>?>(null) }
+    var selected by remember { mutableStateOf<SessionSummary?>(null) }
     LaunchedEffect(Unit) {
         sessions = withContext(Dispatchers.IO) { listSessions(RecordingService.sessionsRoot(context)) }
+    }
+    selected?.let { s ->
+        // «Atrás» en el detalle vuelve a la lista (registrado después que el de la actividad: tiene prioridad).
+        BackHandler { selected = null }
+        SessionDetailScreen(s, onBack = { selected = null })
+        return
     }
     Column(
         Modifier
@@ -87,7 +96,8 @@ fun SessionsScreen(
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(list, key = { it.name }) { s ->
                     val active = s.dir.absolutePath == activeSessionDir
-                    SessionRow(s, active = active, busy = sharingName == s.name, enabled = sharingName == null && !active) {
+                    SessionRow(s, active = active, busy = sharingName == s.name, enabled = sharingName == null && !active,
+                        onOpen = { selected = s }) {
                         onShare(s)
                     }
                 }
@@ -97,8 +107,11 @@ fun SessionsScreen(
 }
 
 @Composable
-private fun SessionRow(s: SessionSummary, active: Boolean, busy: Boolean, enabled: Boolean, onShare: () -> Unit) {
-    KartCard(radius = 16.dp, padding = PaddingValues(14.dp), spacing = 2.dp) {
+private fun SessionRow(
+    s: SessionSummary, active: Boolean, busy: Boolean, enabled: Boolean, onOpen: () -> Unit, onShare: () -> Unit,
+) {
+    // Tocar la sesión abre el detalle (la que se está grabando, no: sus archivos siguen creciendo).
+    KartCard(Modifier.clickable(enabled = !active, onClick = onOpen), radius = 16.dp, padding = PaddingValues(14.dp), spacing = 2.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(dateText(s.dateMillis), style = numberStyle(26.sp, FontWeight.SemiBold))
@@ -107,6 +120,9 @@ private fun SessionRow(s: SessionSummary, active: Boolean, busy: Boolean, enable
                         if (active) " · grabando" else "",
                     color = KartColors.Secondary, fontSize = 13.sp,
                 )
+                lapsSummaryText(s.lapCount, s.bestLapMs, s.idealLapMs)?.let {
+                    Text(it, color = KartColors.Text, fontSize = 13.sp)
+                }
             }
             OutlineButton(if (busy) "Preparando…" else "Compartir", enabled = enabled, onClick = onShare)
         }
@@ -114,7 +130,7 @@ private fun SessionRow(s: SessionSummary, active: Boolean, busy: Boolean, enable
 }
 
 @Composable
-private fun OutlineButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun OutlineButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Box(
         Modifier
@@ -129,7 +145,7 @@ private fun OutlineButton(text: String, enabled: Boolean = true, onClick: () -> 
     }
 }
 
-private fun dateText(millis: Long): String =
+internal fun dateText(millis: Long): String =
     SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(millis))
 
 /**

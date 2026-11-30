@@ -1,6 +1,8 @@
 package com.tisma.kart
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.location.LocationManager
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -49,6 +51,8 @@ import com.tisma.kart.camera.VideoRecorder
 import com.tisma.kart.hud.LocationAccess
 import com.tisma.kart.hud.hudModelOf
 import com.tisma.kart.hud.locationAccess
+import com.tisma.kart.laps.TrackStore
+import com.tisma.kart.record.FinishLineMark
 import com.tisma.kart.record.LiveState
 import com.tisma.kart.record.LiveStateBus
 import com.tisma.kart.record.RecordingService
@@ -56,6 +60,7 @@ import com.tisma.kart.session.nextVideoFile
 import com.tisma.kart.ui.CameraPreview
 import com.tisma.kart.ui.CameraUi
 import com.tisma.kart.ui.GridScreen
+import com.tisma.kart.ui.HUD_CAMERA_RADIUS
 import com.tisma.kart.ui.HudScreen
 import com.tisma.kart.ui.KartColors
 import com.tisma.kart.ui.KartTheme
@@ -71,9 +76,11 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import java.io.File
 
-/** Pantallas de 0.1: grilla → HUD → grilla; sesiones desde la grilla. */
+/** Pantallas: grilla → HUD → grilla; sesiones (y su detalle) desde la grilla. */
 enum class Screen { GRID, HUD, SESSIONS }
 
 /**
@@ -246,6 +253,33 @@ class MainActivity : ComponentActivity() {
         if (recorder.start(nextVideoFile(File(dir)), trackingSink(sink))) videoSession = dir
     }
 
+    /** «ESTOY EN LA LÍNEA DE META»: sin ubicación precisa la pide primero (sin ella el servicio diría «Sin GPS»). */
+    private fun onMarkFinishLine() {
+        if (location == LocationAccess.PRECISE) { RecordingService.markFinishLine(this); return }
+        afterPermissions = { RecordingService.markFinishLine(this) }
+        permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+
+    /**
+     * ¿Hay una línea guardada a ≤ 2 km de la última ubicación conocida? Sin ubicación conocida o sin permiso, no
+     * (la grilla dice «automática»). Lee tracks.json: fuera del hilo principal.
+     */
+    @SuppressLint("MissingPermission")
+    private fun savedFinishLineNearby(): Boolean {
+        if (location == LocationAccess.NONE) return false
+        val lm = getSystemService(LocationManager::class.java) ?: return false
+        val providers = buildList {
+            add(LocationManager.GPS_PROVIDER)
+            if (Build.VERSION.SDK_INT >= 31) add(LocationManager.FUSED_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+        }
+        val last = providers.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
+            .maxByOrNull { it.elapsedRealtimeNanos } ?: return false
+        return runCatching {
+            TrackStore(File(filesDir, RecordingService.TRACKS_FILE)).nearest(last.latitude, last.longitude) != null
+        }.getOrDefault(false)
+    }
+
     /** «Compartir»: el zip se arma en el alcance de la actividad (sigue aunque se cambie de pantalla). */
     private fun share(s: SessionSummary) {
         if (sharingName != null) return
@@ -273,7 +307,9 @@ class MainActivity : ComponentActivity() {
         val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
         val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         var mounted by rememberSaveable { mutableStateOf(false) }
-        var previewBounds by remember { mutableStateOf(Rect.Zero) }
+        // Recuadro de la cámara de la pantalla que lo informó: la grilla y el HUD tienen el suyo.
+        var previewBounds by remember { mutableStateOf(Screen.GRID to Rect.Zero) }
+        var finishLineSaved by remember { mutableStateOf(false) }
 
         // Enlazar la cámara una sola vez, en cuanto hay permiso (reenlazar cortaría el video).
         LaunchedEffect(cameraGranted) {
@@ -316,24 +352,34 @@ class MainActivity : ComponentActivity() {
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             onDispose { }
         }
+        // «Línea de meta: guardada / automática» de la grilla: la guardada más cercana a la última ubicación conocida.
+        LaunchedEffect(screen, location, live.finishLineMark) {
+            if (screen != Screen.GRID) return@LaunchedEffect
+            if (live.finishLineMark == FinishLineMark.Saved) { finishLineSaved = true; return@LaunchedEffect }
+            finishLineSaved = withContext(Dispatchers.IO) { savedFinishLineNearby() }
+        }
         BackHandler(enabled = screen != Screen.GRID) {
             // En el HUD «atrás» no hace nada: se para con PARAR (mantener pulsado).
             if (screen == Screen.SESSIONS) screen = Screen.GRID
         }
 
         Box(Modifier.fillMaxSize().background(KartColors.Background)) {
-            // La vista de la cámara va siempre debajo de todo, en el recuadro de la grilla. En el HUD y
-            // en Sesiones la tapan sus fondos opacos: así nunca se quita y la cámara sigue grabando.
+            // La vista de la cámara va siempre debajo de todo, en el recuadro de la pantalla actual (el de la grilla o
+            // el centro del HUD; ninguna de las dos pinta fondo ahí). En Sesiones la tapa su fondo opaco. Así nunca se
+            // quita ni se reenlaza, y la cámara sigue grabando.
             if (cameraGranted) {
                 val density = LocalDensity.current
-                val r = if (previewBounds.isEmpty) Rect(0f, 0f, 2f, 2f) else previewBounds
+                val (owner, bounds) = previewBounds
+                // Hasta que la pantalla nueva informe su recuadro, la vista queda reducida (no asoma en otro sitio).
+                val r = if (owner != screen || bounds.isEmpty) Rect(0f, 0f, 2f, 2f) else bounds
+                val radius = if (screen == Screen.HUD) HUD_CAMERA_RADIUS else 18.dp
                 with(density) {
                     CameraPreview(
                         previewView,
                         Modifier
                             .offset { IntOffset(r.left.toInt(), r.top.toInt()) }
                             .size(r.width.toDp(), r.height.toDp())
-                            .clip(RoundedCornerShape(18.dp)),
+                            .clip(RoundedCornerShape(radius)),
                     )
                 }
             }
@@ -347,7 +393,9 @@ class MainActivity : ComponentActivity() {
                     onStart = ::onStartPressed,
                     startEnabled = sharingName == null,
                     onSessions = { screen = Screen.SESSIONS },
-                    onPreviewBounds = { previewBounds = it },
+                    onPreviewBounds = { previewBounds = Screen.GRID to it },
+                    finishLineSaved = finishLineSaved,
+                    onMarkFinishLine = ::onMarkFinishLine,
                 )
                 // Hasta el primer dato del servicio, el estado es el de la sesión anterior: no se muestra.
                 Screen.HUD -> {
@@ -356,7 +404,9 @@ class MainActivity : ComponentActivity() {
                         model = hudModelOf(hudLive),
                         live = hudLive,
                         video = videoStatus(cameraGranted, quality, videoActive, interrupted, videoGaveUp),
+                        cameraGranted = cameraGranted,
                         onStop = ::stopRecording,
+                        onPreviewBounds = { previewBounds = Screen.HUD to it },
                     )
                 }
                 Screen.SESSIONS -> SessionsScreen(

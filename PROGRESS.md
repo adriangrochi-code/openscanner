@@ -16,6 +16,36 @@ Branch `scanner/next`. Newest first. Each entry says what was done, what was tes
   BUNDLED_DLLS.txt still says what would be owed if that ever changed. The scanner app stays AGPL-3.0; the LICENSE
   file waits for the owner's direct confirmation.
 
+## 2026-11-30: kart app 0.2 (laps, sectors, delta, 0-100, camera in the HUD centre)
+
+- HUD (landscape, mockup `Main`): three columns 170 dp | camera | 150 dp. Left: "VUELTA n" and the running lap time,
+  delta vs the best lap with a centred bar (green to the left when gaining, orange to the right when losing, full at
+  ±1 s), S1/S2/S3 deltas vs the best of each sector (until S1 of the new lap closes it shows the last lap's three),
+  last and best lap. Centre: the live camera (the same PreviewView, only moved and resized: never rebound, so the
+  video is not cut), REC + session time chip top-left (plus "levelling", missing sensors, disk full), GPS chip or
+  "SIN GPS · ESTIMADO" top-right, the acceleration chip ("0-100 6.84 s", or the highest threshold reached) bottom-centre
+  during a run and for 10 s after it, and "Sin video" / "Video cortado" over the picture when not recording video.
+  Right: big speed, g, PARAR (hold 1 s, time-based as in 0.1). No corner advice in 0.2.
+- Grid: "Línea de meta: guardada / automática" in the checklist (a saved line within 2 km of the last known location)
+  and an "ESTOY EN LA LÍNEA DE META" button: 5 s of GPS standing still, then "Meta guardada para esta pista" or
+  "Sin GPS: no se pudo marcar". Without precise location it asks for it first.
+- Sessions: each session shows lap count, best and ideal; tapping it opens a detail with every lap and its three
+  sectors (best lap highlighted, best sector of each column in green) and the best time per acceleration threshold.
+- Lap logic fixes from the Task 3 review: a line marked mid-session keeps lap numbers increasing in laps.csv; a real
+  crossing on the step where the position source switches GPS <-> INS now counts (only a jump larger than
+  speed · dt + 5 m is treated as a source jump and skipped). New integration test drives a real
+  `StrapdownIns(vehicle = VehicleOptions())` with the `:ins` kart simulator through levelling, first fix and a heading
+  snap after the first fix: INS -> lat/lon stays at ~0.4 m mean / 1.4 m p95 from the truth.
+- `:kart` is 0.2.0 (versionCode 2).
+- Tested: `:kart:testDebugUnitTest` 151 tests, `:ins:test` 61, `:kart:assembleDebug`, `:app:assembleDebug`. Robolectric
+  is still unavailable (Maven 429), so the screens are only compiled, not rendered in tests. Nothing run on a phone.
+- **To test on track**: mark the line standing on it (grid message, then "guardada" in the checklist on the next
+  visit); laps with GPS noise near the line (no phantom laps when stopped or crawling, numbers keep increasing after
+  marking the line again mid-session); the delta sign and bar against what you feel; sector colours; a standing start
+  for the 0-100 chip (and the table in the session detail); the camera in the HUD centre all session long without
+  video cuts (check `video_start` / `video_stop` in events.csv and that the video has no gaps when entering the HUD);
+  the camera box position after the rotation to landscape; GPS-lost chip under a roof.
+
 ## 2026-11-30: kart app 0.1, final review fixes
 
 - Video is written in 5-minute segments (`video.mp4`, `video-2.mp4`, ...; `video_segment` in events.csv): if the
