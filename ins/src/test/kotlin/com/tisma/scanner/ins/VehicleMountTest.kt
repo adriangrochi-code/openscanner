@@ -60,6 +60,28 @@ class VehicleMountTest {
         assertTrue(angleDeg(m.forwardBody, trueForward()) < 3.0)
     }
 
+    @Test
+    fun findsMountDespiteEngineVibration() {
+        val m = VehicleMount()
+        KartSim(seed = 6, mount = mount, vibrationStd = 1.5).launch(20.0, 3.0).forEach { m.feed(it) }
+        assertTrue(m.isReady)
+        assertTrue("forward ${angleDeg(m.forwardBody, trueForward())}", angleDeg(m.forwardBody, trueForward()) < 3.0)
+        assertTrue("up ${angleDeg(m.upBody, trueUp())}", angleDeg(m.upBody, trueUp()) < 2.0)
+    }
+
+    @Test
+    fun upFromGravityEstimateIgnoresAccelBias() {
+        // Sesgo de 0,3 m/s² ⊥ arriba: con la media del acelerómetro inclinaría arriba ~1,75°.
+        val bias = Vec3(0.0, 0.0, 1.0) cross trueUp()
+        val m = VehicleMount()
+        KartSim(seed = 7, mount = mount, accelBias = bias.normalized() * 0.3).launch(20.0, 3.0).forEach {
+            m.onSample(it.accel, it.gyro, it.trueVel.norm() == 0.0 && it.tNs < REST_END_NS, 1.0 / KartSim.RATE,
+                upEstimate = trueUp())
+        }
+        assertTrue(m.isReady)
+        assertTrue("up ${angleDeg(m.upBody, trueUp())}", angleDeg(m.upBody, trueUp()) < 0.1)
+    }
+
     private companion object {
         // Fin del reposo en el reloj del simulador (arranca en 1 s).
         const val REST_END_NS = 1_000_000_000L + 2_000_000_000L

@@ -44,6 +44,17 @@ class StrapdownIns(
     private val wWin = DoubleArray(WINDOW)
     /** Giro (vector) en la ventana: su media cancela el temblor de la mano para el ZARU. */
     private val gxWin = DoubleArray(WINDOW); private val gyWin = DoubleArray(WINDOW); private val gzWin = DoubleArray(WINDOW)
+    /**
+     * Reposo en vehículo: aceleración (vector, marco del dispositivo) y ‖ω‖ sin sesgo en una
+     * ventana larga ([VEHICLE_WINDOW]); con la vibración del motor sólo sirven sus medias.
+     */
+    private val vaxWin = DoubleArray(VEHICLE_WINDOW); private val vayWin = DoubleArray(VEHICLE_WINDOW)
+    private val vazWin = DoubleArray(VEHICLE_WINDOW); private val vwWin = DoubleArray(VEHICLE_WINDOW)
+    private var vWinPos = 0
+    private var vWinFill = 0
+    /** Vehículo: suma de las primeras muestras del acelerómetro para nivelar con su media. */
+    private var levelSum = Vec3.ZERO
+    private var levelCount = 0
     private var winPos = 0
     private var winFill = 0
 
@@ -63,6 +74,10 @@ class StrapdownIns(
     private var lastMag: Vec3? = null
     private var stillCount = 0
     private var stationary = false
+    /** Montaje del teléfono en el vehículo (null en modo escáner de mano). */
+    val mount: VehicleMount? = if (vehicle != null) VehicleMount() else null
+    /** Contador de muestras para aplicar la restricción de vehículo cada [CONSTRAINT_EVERY]. */
+    private var constraintCount = 0
     /** Instante (reloj de los sensores) del último fix GNSS con velocidad >= zuptMaxSpeed. */
     private var lastFastGnssNs = Long.MIN_VALUE / 2
 
@@ -79,8 +94,8 @@ class StrapdownIns(
     @Synchronized fun reset() {
         filter.reset(gyroBiasPrior); lastGyroT = -1; lastMag = null
         prevAccelT = -1; prevAccel = null; lastAccelT = -1; lastAccel = null; pendingGyro.clear()
-        kf.reset(accelBiasPrior); vo.reset(); gaps = 0
-        winPos = 0; winFill = 0
+        kf.reset(accelBiasPrior); vo.reset(); gaps = 0; constraintCount = 0
+        winPos = 0; winFill = 0; vWinPos = 0; vWinFill = 0; levelSum = Vec3.ZERO; levelCount = 0
         stillCount = 0; stationary = false; history.clear(); lastFastGnssNs = Long.MIN_VALUE / 2
         geo = null; gnssUpdates = 0
     }
@@ -102,6 +117,8 @@ class StrapdownIns(
             originOffset = kf.p
         }
         if (vehicle != null && speedMps != null && speedMps >= vehicle.zuptMaxSpeed) lastFastGnssNs = lastAccelT
+        if (speedMps != null && mount != null && mount.isReady)
+            mount.onGnssForwardCheck(kf.v dot filter.q.rotate(mount.forwardBody), speedMps)
         val enu = g.toEnu(lat, lon, alt)
         val meas = enuToIns(enu.x, enu.y, enu.z) + originOffset
         if (gnssUpdates++ == 0) return
@@ -180,7 +197,16 @@ class StrapdownIns(
         if (lastAccel != null && tNs <= lastAccelT) return       // duplicada o desordenada
         prevAccelT = lastAccelT; prevAccel = lastAccel
         lastAccelT = tNs; lastAccel = a
-        if (!filter.isInitialized) filter.initialize(a - kf.b)
+        if (!filter.isInitialized) {
+            if (vehicle == null) filter.initialize(a - kf.b)
+            else {
+                // Vehículo: la vibración del motor (σ ~1,5 m/s²) inclina ~0,2 rad una sola muestra,
+                // y con vibración la ganancia adaptativa ya no corrige la inclinación: se nivela con
+                // la media de [VEHICLE_WINDOW] muestras (≈0,5 s, se supone el vehículo parado).
+                levelSum = levelSum + (a - kf.b); levelCount++
+                if (levelCount >= VEHICLE_WINDOW) filter.initialize(levelSum * (1.0 / levelCount))
+            }
+        }
         drainGyro()
     }
 
@@ -241,11 +267,17 @@ class StrapdownIns(
             // Hueco en los sensores (segundo plano, sistema ocupado): no se integra a ciegas.
             // La velocidad pasa a ser desconocida hasta el próximo reposo (ZUPT) o medida.
             if (vehicle != null) kf.velocityUncertain(vehicle.gapSpeedStd) else kf.velocityUnknown(GAP_SPEED_STD)
-            stillCount = 0; stationary = false; winFill = 0
+            stillCount = 0; stationary = false; winFill = 0; vWinFill = 0
             gaps++
             return
         }
         val g0 = Vec3(0.0, 0.0, MahonyFilter.GRAVITY)
+        if (vehicle != null) {
+            vaxWin[vWinPos] = accel.x - kf.b.x; vayWin[vWinPos] = accel.y - kf.b.y; vazWin[vWinPos] = accel.z - kf.b.z
+            vwWin[vWinPos] = (wNow - filter.gyroBias).norm()
+            vWinPos = (vWinPos + 1) % VEHICLE_WINDOW; if (vWinFill < VEHICLE_WINDOW) vWinFill++
+            if (!filter.isInitialized) return   // aún nivelando (ver onAccel)
+        }
 
         // El error del acelerómetro es del SENSOR: se corrige en el marco del dispositivo, así
         // sigue siendo válido al girar el móvil (en el marco mundo dejaba de serlo al rotar).
@@ -269,7 +301,17 @@ class StrapdownIns(
         // parado si ni el filtro ni el GNSS (último segundo) dicen que hay movimiento.
         val vehicleMoving = vehicle != null &&
             (kf.v.norm() >= vehicle.zuptMaxSpeed || tNs - lastFastGnssNs < 1_000_000_000L)
-        val still = !vehicleMoving && winFill == WINDOW && run {
+        val still = !vehicleMoving && if (vehicle != null) {
+            // Vehículo: el motor en ralentí vibra (σ ~1,5 m/s² por eje) pero el kart está quieto.
+            // Sólo medias en una ventana larga: la desviación de ‖a‖ no sirve, y la media de ‖a‖
+            // está sesgada (+σ²/g ≈ 0,23 m/s²), por eso se usa la norma del vector medio.
+            vWinFill == VEHICLE_WINDOW && run {
+                val aMean = Vec3(vaxWin.average(), vayWin.average(), vazWin.average())
+                abs(aMean.norm() - MahonyFilter.GRAVITY) < zuptAccelThreshold &&
+                    vwWin.average() < zuptGyroThreshold &&
+                    (filter.q.rotate(aMean) - g0).norm() < zuptAccelThreshold
+            }
+        } else winFill == WINDOW && run {
             var m = 0.0; var m2 = 0.0; var wm = 0.0
             for (i in 0 until WINDOW) { m += aWin[i]; m2 += aWin[i] * aWin[i]; wm += wWin[i] }
             m /= WINDOW; wm /= WINDOW
@@ -294,7 +336,25 @@ class StrapdownIns(
             // Una mano no mueve el móvil a más de ~2 m/s: el Kalman lo limita.
             kf.predict(filter.q, accel, dt, vehicle?.maxSpeed ?: MAX_SPEED)
         }
+        if (vehicle != null && mount != null) {
+            // Arriba desde la gravedad del filtro, no desde el acelerómetro (su sesgo lo inclinaría).
+            mount.onSample(aCorr, w - filter.gyroBias, stationary, dt, filter.q.conj().rotate(Vec3(0.0, 0.0, 1.0)))
+            applyVehicleConstraint(vehicle, mount)
+        }
         push(InsState(tNs, filter.q, kf.p, kf.v, stationary))
+    }
+
+    /**
+     * Restricción no holonómica: un vehículo no se mueve de lado ni hacia arriba (sin derrapes
+     * ni saltos), así que la velocidad a lo largo de los ejes izquierda y arriba del vehículo es
+     * ≈ 0. Sin GNSS es lo que frena la deriva lateral. Sigma infinita = no se aplica.
+     */
+    private fun applyVehicleConstraint(vehicle: VehicleOptions, mount: VehicleMount) {
+        if (!mount.isReady || stationary || kf.v.norm() <= CONSTRAINT_MIN_SPEED) return
+        if (++constraintCount % CONSTRAINT_EVERY != 0) return
+        val q = filter.q
+        if (vehicle.lateralSigma.isFinite()) kf.velocityAlong(q.rotate(mount.leftBody), 0.0, vehicle.lateralSigma)
+        if (vehicle.verticalSigma.isFinite()) kf.velocityAlong(q.rotate(mount.upBody), 0.0, vehicle.verticalSigma)
     }
 
     /** Sesgo del acelerómetro estimado (marco del dispositivo, m/s²). */
@@ -350,6 +410,8 @@ class StrapdownIns(
     companion object {
         /** Ventana del detector de reposo (≈0,1 s a 400 Hz). */
         const val WINDOW = 40
+        /** Ventana del reposo en vehículo (≈0,5 s a 400 Hz): promedia la vibración del motor. */
+        const val VEHICLE_WINDOW = 200
         /** Velocidad máxima plausible de un móvil en la mano (m/s). */
         const val MAX_SPEED = 2.0
         /** Sólo se recalibra el giróscopo si el giro medio en reposo es muy pequeño (rad/s). */
@@ -366,6 +428,10 @@ class StrapdownIns(
         const val MAX_GAP_S = 0.15
         /** Velocidad tras un hueco: desconocida, con esta incertidumbre (m/s). */
         const val GAP_SPEED_STD = 0.3
+        /** La restricción de vehículo se aplica una de cada tantas muestras (~40 Hz a 400 Hz). */
+        const val CONSTRAINT_EVERY = 10
+        /** Velocidad mínima (m/s) para aplicar la restricción de vehículo. */
+        const val CONSTRAINT_MIN_SPEED = 1.0
         /** Espera máxima por la muestra del acelerómetro posterior a un giro (ns). */
         const val MAX_ACCEL_WAIT_NS = 20_000_000L
     }

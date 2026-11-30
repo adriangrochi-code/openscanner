@@ -72,4 +72,26 @@ class VehicleModeTest {
         }
         assertTrue(checked)
     }
+
+    @Test fun restDetectedDespiteEngineVibration() {
+        val ins = StrapdownIns(vehicle = VehicleOptions())
+        var firstStillNs = -1L
+        KartSim(seed = 9, vibrationStd = 1.5).straight(speed = 20.0, seconds = 1.0).forEach {
+            ins.feed(it)
+            if (firstStillNs < 0 && ins.isStationary()) firstStillNs = it.tNs
+        }
+        val start = 1_000_000_000L
+        assertTrue("reposo detectado en t=${firstStillNs}", firstStillNs in start..(start + 1_000_000_000L))
+    }
+
+    @Test fun noZuptAtConstantSpeedWithEngineVibration() {
+        val ins = StrapdownIns(vehicle = VehicleOptions())
+        val tEnd = 1_000_000_000L + (launchEnd(25.0) * 1e9).toLong()
+        var checked = 0
+        KartSim(seed = 5, vibrationStd = 1.5).straight(speed = 25.0, seconds = 20.0).forEach {
+            ins.feed(it)
+            if (it.tNs > tEnd) { checked++; assertFalse("ZUPT a ${it.trueVel.norm()} m/s, t=${it.tNs}", ins.isStationary()) }
+        }
+        assertTrue(checked > 1000)
+    }
 }

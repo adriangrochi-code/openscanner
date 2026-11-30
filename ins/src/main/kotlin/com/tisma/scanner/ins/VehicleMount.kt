@@ -17,6 +17,9 @@ class VehicleMount {
     private var forward = Vec3.ZERO
     private var pushSum = Vec3.ZERO
     private var pushTime = 0.0
+    /** Aceleración horizontal y giro sobre arriba filtrados (τ = [SMOOTH_S]): la vibración del motor no corta el empuje. */
+    private var smoothHorizontal = Vec3.ZERO
+    private var smoothYawRate = 0.0
 
     /** Arriba, unitario, marco del teléfono. Válido tras ≥ 0,5 s en reposo. */
     val upBody: Vec3 get() = up
@@ -27,19 +30,26 @@ class VehicleMount {
     /** Izquierda = arriba × adelante. */
     val leftBody: Vec3 get() = up cross forward
 
-    fun onSample(accelBody: Vec3, gyroBody: Vec3, stationary: Boolean, dt: Double) {
+    /**
+     * @param upEstimate arriba según el filtro de actitud (marco del teléfono) mientras está
+     *   parado; si se da, se promedia en vez del acelerómetro (cuyo sesgo inclinaría arriba).
+     */
+    fun onSample(accelBody: Vec3, gyroBody: Vec3, stationary: Boolean, dt: Double, upEstimate: Vec3? = null) {
         if (isReady) return
         if (stationary) {
-            restSum = restSum + accelBody
+            restSum = restSum + (upEstimate ?: accelBody)
             restTime += dt
             if (restTime >= MIN_REST_S) up = restSum.normalized()
-            resetPush()
+            resetPush(); smoothHorizontal = Vec3.ZERO; smoothYawRate = 0.0
             return
         }
         if (restTime < MIN_REST_S) { resetPush(); return }
         val horizontal = accelBody - up * (accelBody dot up)
-        val turning = abs(gyroBody dot up) >= MAX_YAW_RATE
-        if (horizontal.norm() > MIN_PUSH_ACCEL && !turning) {
+        val k = (dt / SMOOTH_S).coerceAtMost(1.0)
+        smoothHorizontal = smoothHorizontal + (horizontal - smoothHorizontal) * k
+        smoothYawRate += ((gyroBody dot up) - smoothYawRate) * k
+        val turning = abs(smoothYawRate) >= MAX_YAW_RATE
+        if (smoothHorizontal.norm() > MIN_PUSH_ACCEL && !turning) {
             pushSum = pushSum + horizontal
             pushTime += dt
             if (pushTime >= MIN_PUSH_S) {
@@ -63,5 +73,6 @@ class VehicleMount {
         const val MIN_PUSH_S = 0.5
         const val MIN_PUSH_ACCEL = 1.5
         const val MAX_YAW_RATE = 0.1
+        const val SMOOTH_S = 0.1
     }
 }
