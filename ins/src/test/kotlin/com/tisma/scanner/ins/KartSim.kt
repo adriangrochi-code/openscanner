@@ -23,6 +23,8 @@ data class SimSample(
     val truePos: Vec3, val trueVel: Vec3, val gnss: GnssFix?,
     /** Orientación verdadera teléfono -> marco INS (rumbo del kart · montaje). */
     val trueOrientation: Quat = Quat.IDENTITY,
+    /** Velocidad de guiñada verdadera del kart (rad/s): 0 en las rectas. */
+    val trueYawRate: Double = 0.0,
 )
 
 /**
@@ -31,7 +33,8 @@ data class SimSample(
  * norte (X del marco INS), o `initialHeadingDeg` grados a la izquierda de él, y gira a la izquierda.
  *
  * Todo escenario es continuo y empieza con [REST_S] s parado y luego arranca desde 0.
- * GNSS: 10 Hz, ruido gaussiano de σ = 2 m en posición y σ = 0,2 m/s en velocidad.
+ * GNSS: 10 Hz, ruido gaussiano de σ = 2 m en posición y σ = 0,2 m/s en velocidad, y un retraso
+ * opcional `gnssLatencyS` (cada fix describe el estado de hace ese tiempo, como un receptor real).
  * Ruido: `vibrationStd` (m/s², por eje, en el teléfono) en el acelerómetro y 0,002 rad/s en el giróscopo.
  */
 class KartSim(
@@ -41,6 +44,8 @@ class KartSim(
     private val accelBias: Vec3 = Vec3.ZERO,
     /** Rumbo inicial del kart (grados, hacia la izquierda desde el norte = X del marco INS). */
     private val initialHeadingDeg: Double = 0.0,
+    /** Retraso del GNSS (s). 0 = sin retraso (las salidas de siempre). */
+    private val gnssLatencyS: Double = 0.0,
 ) {
     private val rnd = Random(seed)
     private fun gauss() = sqrt(-2 * ln(rnd.nextDouble(1e-12, 1.0))) * cos(2 * PI * rnd.nextDouble())
@@ -56,9 +61,9 @@ class KartSim(
     fun launch(toSpeed: Double, accel: Double): Sequence<SimSample> =
         run(listOf(Seg(REST_S, 0.0, 0.0), Seg(toSpeed / accel, accel, 0.0)))
 
-    /** Rest, arranque a 4 m/s² hasta `speed`, y `seconds` a velocidad constante. */
-    fun straight(speed: Double, seconds: Double): Sequence<SimSample> =
-        run(launchSegs(speed) + Seg(seconds, 0.0, 0.0))
+    /** Rest, arranque a `accel` (por defecto 4 m/s²) hasta `speed`, y `seconds` a velocidad constante. */
+    fun straight(speed: Double, seconds: Double, accel: Double = LAUNCH_ACCEL): Sequence<SimSample> =
+        run(listOf(Seg(REST_S, 0.0, 0.0), Seg(speed / accel, accel, 0.0), Seg(seconds, 0.0, 0.0)))
 
     /**
      * Rest, arranque a lo largo de la primera recta (100 m en total) y `laps` vueltas: dos rectas
@@ -96,6 +101,9 @@ class KartSim(
         var p = Vec3.ZERO
         var i = 0L
         val dt = 1.0 / RATE
+        // Estados pasados (posición, velocidad) para el GNSS con retraso.
+        val latencySamples = Math.round(gnssLatencyS * RATE).toInt()
+        val past = ArrayDeque<Pair<Vec3, Vec3>>()
         val g = MahonyFilter.GRAVITY
         for (seg in segs) {
             val n = Math.round(seg.seconds * RATE).toInt()
@@ -114,8 +122,10 @@ class KartSim(
                     Vec3(gauss(), gauss(), gauss()) * GYRO_STD
                 val vel = dir * speed
                 val t = 1_000_000_000L + i * (1_000_000_000L / RATE)
-                val fix = if (i % (RATE / GNSS_HZ) == 0L) makeFix(p, vel) else null
-                yield(SimSample(t, accel, gyro, p, vel, fix, qPhone))
+                past.addLast(p to vel)
+                while (past.size > latencySamples + 1) past.removeFirst()
+                val fix = if (i % (RATE / GNSS_HZ) == 0L) past.first().let { (pp, vv) -> makeFix(pp, vv) } else null
+                yield(SimSample(t, accel, gyro, p, vel, fix, qPhone, seg.yawRate))
                 // Avanzar (punto medio para el rumbo).
                 val v1 = speed + seg.tangential * dt
                 val h1 = heading + seg.yawRate * dt

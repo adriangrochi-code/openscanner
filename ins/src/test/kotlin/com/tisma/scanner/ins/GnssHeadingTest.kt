@@ -54,6 +54,64 @@ class GnssHeadingTest {
         assertTrue("error de rumbo tras 30 s $maxRot°", maxRot < 3.0)
     }
 
+    /**
+     * Arranque lento (2 m/s² hasta 15 m/s, luego 25 s en recta) con el kart mirando `yawDeg` a la
+     * izquierda del norte: sin brújula, el INS nivela con rumbo 0 y el error inicial es `yawDeg`.
+     * Hay un corte de GNSS de 3 s a los 7 s del arranque. Devuelve el error máximo de rumbo tras
+     * 30 s (grados), el error del sesgo del acelerómetro al final (m/s²) y la deriva de posición
+     * durante el corte (m: cuánto cambió el error; el error al cortar es ruido del GNSS).
+     */
+    private fun slowLaunch(yawDeg: Double, seed: Int): Triple<Double, Double, Double> {
+        // Sesgo verdadero nulo (como en las pruebas del revisor): así ‖kf.b‖ mide sólo lo que el
+        // filtro mete en el sesgo. Con (0,05; −0,04; 0,03) el error queda en 0,06-0,08 m/s² en
+        // cualquier rumbo: en recta y sin paradas el sesgo apenas es observable.
+        val bias = Vec3.ZERO
+        val samples = KartSim(seed = seed, vibrationStd = 0.5, accelBias = bias, initialHeadingDeg = yawDeg)
+            .straight(speed = 15.0, seconds = 25.0, accel = 2.0).toList()
+        val t0 = samples.first().tNs
+        val launch = t0 + (KartSim.REST_S * 1e9).toLong()
+        val cut = launch + 7_000_000_000L
+        val back = cut + 3_000_000_000L
+        val after = t0 + 30_000_000_000L
+        val ins = StrapdownIns(vehicle = VehicleOptions())
+        var errAtCut: Vec3? = null
+        var drift = Double.NaN
+        var maxErr = 0.0
+        for (s in samples) {
+            ins.feed(if (s.tNs in cut until back) s.copy(gnss = null) else s)
+            if (errAtCut == null && s.tNs >= cut) errAtCut = ins.latest()!!.position - s.truePos
+            if (drift.isNaN() && s.tNs >= back - 1_000_000L)
+                drift = (ins.latest()!!.position - s.truePos - errAtCut!!).norm()
+            if (s.tNs >= after) maxErr = maxOf(maxErr, abs(headingErrorDeg(ins.filter.q, s.trueOrientation)))
+        }
+        assertTrue(ins.headingAligned)
+        return Triple(maxErr, (ins.kf.b - bias).norm(), drift)
+    }
+
+    /**
+     * Sin brújula el rumbo inicial es cualquiera (en el campo, 0-360°). Antes de alinear el rumbo
+     * con el GNSS no se puede fusionar la posición ni la velocidad horizontal del GNSS: se
+     * mezclarían dos marcos, el sesgo absorbería la diferencia y, cerca de 180°, "adelante" del
+     * montaje se invertiría y el rumbo quedaría 180° errado. Semillas 21 y 31: las del revisor.
+     */
+    @Test fun slowLaunchWithAnyInitialHeading() {
+        val runs = listOf(21, 31).flatMap { seed -> listOf(0.0, 90.0, 180.0).map { yaw -> Triple(seed, yaw, slowLaunch(yaw, seed)) } }
+        for ((seed, yaw, r) in runs) println("Arranque lento, semilla $seed, rumbo inicial $yaw°: error de rumbo " +
+            "tras 30 s ${r.first}°, error del sesgo ${r.second} m/s², deriva en el corte de 3 s ${r.third} m")
+        for ((seed, yaw, r) in runs) {
+            val (headErr, biasErr, drift) = r
+            assertTrue("semilla $seed, $yaw°: error de rumbo $headErr°", headErr < 3.0)
+            assertTrue("semilla $seed, $yaw°: error del sesgo $biasErr m/s²", biasErr < 0.1)
+            assertTrue("semilla $seed, $yaw°: deriva en el corte $drift m", drift < 2.0)
+            // Antes de alinear todo es del marco INS, y al alinear se gira entero: el resultado casi
+            // no depende del rumbo inicial. Con la fusión en marcos mezclados, a 90° el sesgo se iba
+            // 0,03-0,07 m/s² y la deriva 0,3 m respecto de 0° (cotas holgadas en los dos sentidos).
+            val (_, bias0, drift0) = runs.first { it.first == seed && it.second == 0.0 }.third
+            assertTrue("semilla $seed, $yaw°: sesgo $biasErr frente a $bias0 a 0°", abs(biasErr - bias0) < 0.01)
+            assertTrue("semilla $seed, $yaw°: deriva $drift frente a $drift0 a 0°", abs(drift - drift0) < 0.1)
+        }
+    }
+
     @Test fun ignoresBearingWhenSlow() {
         // Arranque corto (el montaje queda listo) y luego 10 s parado. El GNSS dice 0,3 m/s con
         // un rumbo aleatorio en cada fix: no debe girar el filtro.

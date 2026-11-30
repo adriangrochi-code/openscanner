@@ -120,14 +120,30 @@ class StrapdownIns(
             originOffset = kf.p
         }
         if (vehicle != null && speedMps != null && speedMps >= vehicle.zuptMaxSpeed) lastFastGnssNs = lastAccelT
+        // Signo de adelante: velocidad del INS a lo largo de adelante (kf.v y q en el MISMO marco
+        // INS, porque antes de alinear el rumbo no se fusiona velocidad horizontal del GNSS) frente
+        // a la rapidez GNSS, que no tiene marco. Así sirve también antes de alinear, cuando hace falta.
         if (speedMps != null && mount != null && mount.isReady)
             mount.onGnssForwardCheck(kf.v dot filter.q.rotate(mount.forwardBody), speedMps)
-        if (vehicle != null && mount != null) gnssHeading(vehicle, mount, horizAccM, speedMps, bearingDeg)
+        val snapped = vehicle != null && mount != null && gnssHeading(vehicle, mount, horizAccM, speedMps, bearingDeg)
         val enu = g.toEnu(lat, lon, alt)
         val meas = enuToIns(enu.x, enu.y, enu.z) + originOffset
         if (gnssUpdates++ == 0) return
-        kf.positionAxis(0, meas.x, horizAccM)
-        kf.positionAxis(1, meas.y, horizAccM)
+        // Vehículo sin rumbo conocido (sin brújula y aún sin alinear con el GNSS): el marco INS
+        // tiene un rumbo cualquiera, y el GNSS está en el de verdad (X = norte). Fusionar ahí la
+        // posición o la velocidad horizontal mezclaría los dos marcos (el sesgo absorbería la
+        // diferencia y "adelante" del montaje podía invertirse): sólo la altura, y la velocidad
+        // nula de "casi parado", que vale igual en cualquier marco.
+        val frameKnown = horizontalFrameKnown()
+        if (snapped) {
+            // Al alinear: la posición horizontal se re-ancla al fix (el origen ENU ya se giró con el
+            // marco), con la incertidumbre del GNSS y sin correlaciones. Lo integrado antes se hizo
+            // sin posición GNSS y puede haber derivado lo que sea; el Kalman sigue desde aquí.
+            kf.resetHorizontalPosition(meas.x, meas.y, horizAccM)
+        } else if (frameKnown) {
+            kf.positionAxis(0, meas.x, horizAccM)
+            kf.positionAxis(1, meas.y, horizAccM)
+        }
         kf.positionAxis(2, meas.z, vertAccM ?: (horizAccM * 1.5))
 
         // Velocidad Doppler del GNSS: mucho más precisa (~0,1-0,3 m/s) que la posición (±3-10 m).
@@ -142,6 +158,7 @@ class StrapdownIns(
             enuToIns(speedMps * kotlin.math.sin(b), speedMps * kotlin.math.cos(b), 0.0)
         }
         val s = if (speedMps < 0.5) maxOf(sigma, speedMps) else sigma
+        if (!frameKnown && vIns != Vec3.ZERO) return
         kf.velocityAlong(Vec3(1.0, 0.0, 0.0), vIns.x, s)
         kf.velocityAlong(Vec3(0.0, 1.0, 0.0), vIns.y, s)
     }
@@ -149,17 +166,18 @@ class StrapdownIns(
     /**
      * Rumbo con el GNSS (vehículo, sin brújula): el rumbo GNSS es la dirección de avance, y la del
      * INS es la horizontal de "adelante" del montaje. El primer fix rápido alinea de golpe (y gira
-     * también la posición y velocidad del Kalman al nuevo marco); después se corrige un 10 % del
-     * error en cada fix, así el derrape en las curvas se promedia.
+     * también la posición, la velocidad y su covarianza en el Kalman, el origen ENU y el historial
+     * al nuevo marco); después se corrige un 10 % del error en cada fix, así el derrape en las
+     * curvas se promedia. Devuelve true sólo en el fix que alinea de golpe.
      */
     private fun gnssHeading(vehicle: VehicleOptions, mount: VehicleMount, horizAccM: Double,
-                            speedMps: Double?, bearingDeg: Double?) {
+                            speedMps: Double?, bearingDeg: Double?): Boolean {
         if (!vehicle.gnssHeading || !mount.isReady || bearingDeg == null || speedMps == null ||
-            speedMps <= vehicle.gnssHeadingMinSpeed || horizAccM > GNSS_MAX_ACC_FOR_VELOCITY) return
+            speedMps <= vehicle.gnssHeadingMinSpeed || horizAccM > GNSS_MAX_ACC_FOR_VELOCITY) return false
         val b = Math.toRadians(bearingDeg)
         val gnssDir = enuToIns(kotlin.math.sin(b), kotlin.math.cos(b), 0.0)
         val fwd = filter.q.rotate(mount.forwardBody)
-        if (kotlin.math.hypot(fwd.x, fwd.y) < 1e-6) return
+        if (kotlin.math.hypot(fwd.x, fwd.y) < 1e-6) return false
         // Ángulo (−π, π] que lleva la horizontal de adelante a la dirección GNSS.
         val err = kotlin.math.atan2(fwd.x * gnssDir.y - fwd.y * gnssDir.x, fwd.x * gnssDir.x + fwd.y * gnssDir.y)
         if (!headingAligned) {
@@ -167,9 +185,29 @@ class StrapdownIns(
             // El origen ENU anclado en el marco INS gira con él (si no, las posiciones GNSS ya no casan).
             val c = kotlin.math.cos(err); val sn = kotlin.math.sin(err)
             originOffset = Vec3(c * originOffset.x - sn * originOffset.y, sn * originOffset.x + c * originOffset.y, originOffset.z)
+            rotateHistory(err)
             headingAligned = true
-        } else {
-            filter.rotateYaw(GNSS_HEADING_GAIN * err)
+            return true
+        }
+        filter.rotateYaw(GNSS_HEADING_GAIN * err)
+        return false
+    }
+
+    /**
+     * ¿Está el rumbo del marco INS ligado al norte? En mano lo fija la brújula; en un vehículo
+     * sólo tras alinear con el GNSS (o con la brújula, si se pidió usarla y ya se alineó).
+     */
+    private fun horizontalFrameKnown(): Boolean = vehicle == null || headingAligned ||
+        (vehicle.useMagnetometer && filter.yawAligned)
+
+    /** El historial gira con el marco: así la interpolación ([stateAt]) nunca mezcla marcos. */
+    private fun rotateHistory(angleRad: Double) {
+        val c = kotlin.math.cos(angleRad); val s = kotlin.math.sin(angleRad)
+        fun rz(u: Vec3) = Vec3(c * u.x - s * u.y, s * u.x + c * u.y, u.z)
+        val qz = Quat.fromRotationVector(Vec3(0.0, 0.0, angleRad))
+        for (i in history.indices) {
+            val h = history[i]
+            history[i] = h.copy(orientation = (qz * h.orientation).normalized(), position = rz(h.position), velocity = rz(h.velocity))
         }
     }
 
