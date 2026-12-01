@@ -1,6 +1,8 @@
 package com.tisma.nav.perf
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QualityTest {
@@ -11,5 +13,13 @@ class QualityTest {
         assertEquals(2.0, Quality.ALTA.settings.pixelRatio, 1e-9)
         assertEquals(1.6, Quality.MEDIA.settings.pixelRatio, 1e-9)
         assertEquals(1.25, Quality.BAJA.settings.pixelRatio, 1e-9)
+    }
+
+    // El auto 3D (three.js) sólo en ALTA y MEDIA; BAJA ni siquiera carga three.js.
+    @Test
+    fun `auto 3D por calidad`() {
+        assertTrue(Quality.ALTA.settings.car3d)
+        assertTrue(Quality.MEDIA.settings.car3d)
+        assertFalse(Quality.BAJA.settings.car3d)
     }
 }

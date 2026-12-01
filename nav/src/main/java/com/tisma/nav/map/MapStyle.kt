@@ -8,6 +8,8 @@ data class MapSettings(
     val showFps: Boolean = true,
     /** Tope de píxeles del lienzo por píxel CSS (map.js usa el menor entre este y el del teléfono). */
     val pixelRatio: Double = 2.0,
+    /** Auto 3D (three.js) en la posición del GPS; sin él no se carga three.js. */
+    val car3d: Boolean = true,
 )
 
 /** URLs de assets/config/sources.json. El relieve es terrarium de 256 px hasta el zoom 14 (MapLibre exige que el zoom máximo del relieve del terreno no pase del de la fuente). */
@@ -47,7 +49,7 @@ object MapStyle {
         "{\"exaggeration\":${num(settings.exaggeration)}," + settingsFields(settings) + "}"
 
     private fun settingsFields(s: MapSettings): String =
-        "\"maxPitch\":${num(s.maxPitch)},\"buildings3d\":${s.buildings3d},\"showFps\":${s.showFps},\"pixelRatio\":${num(s.pixelRatio)}"
+        "\"maxPitch\":${num(s.maxPitch)},\"buildings3d\":${s.buildings3d},\"showFps\":${s.showFps},\"pixelRatio\":${num(s.pixelRatio)},\"car3d\":${s.car3d}"
 
     /** Número JSON: los enteros sin ".0" (70 y no 70.0). */
     internal fun num(d: Double): String {

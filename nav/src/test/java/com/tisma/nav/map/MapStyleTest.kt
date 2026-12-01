@@ -54,7 +54,7 @@ class MapStyleTest {
     @Test
     fun `settingsJson sólo lleva los ajustes`() {
         val json = MapStyle.settingsJson(MapSettings(exaggeration = 1.2, maxPitch = 60.0))
-        assertTrue(json, json == "{\"exaggeration\":1.2,\"maxPitch\":60,\"buildings3d\":true,\"showFps\":true,\"pixelRatio\":2}")
+        assertTrue(json, json == "{\"exaggeration\":1.2,\"maxPitch\":60,\"buildings3d\":true,\"showFps\":true,\"pixelRatio\":2,\"car3d\":true}")
     }
 
     @Test
@@ -63,6 +63,14 @@ class MapStyleTest {
         assertTrue(init, init.contains("\"pixelRatio\":1.25"))
         val s = MapStyle.settingsJson(MapSettings(pixelRatio = 1.6))
         assertTrue(s, s.contains("\"pixelRatio\":1.6"))
+    }
+
+    @Test
+    fun `car3d en init y en los ajustes`() {
+        val init = MapStyle.initJson(sources, MapSettings(car3d = false), montevideo)
+        assertTrue(init, init.contains("\"car3d\":false"))
+        val s = MapStyle.settingsJson(MapSettings())
+        assertTrue(s, s.contains("\"car3d\":true"))
     }
 
     @Test

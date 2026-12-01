@@ -39,7 +39,8 @@ The larger Depth Anything 3 models (Large, Giant, Nested) are CC BY-NC (non-comm
 |---|---|---|---|
 | MapLibre GL JS (`assets/maplibre/maplibre-gl.js`, `maplibre-gl.css`, from the npm package `maplibre-gl`, licence text in `assets/maplibre/LICENSE.txt`) | 5.24.1 | BSD-3-Clause | 3D map in the WebView |
 | androidx.webkit:webkit (WebViewAssetLoader) | 1.12.1 | Apache-2.0 | serves the local map page to the WebView |
-| Barlow Condensed (bundled in `res/font`, copied from `kart/`) | - | OFL-1.1 | numbers font |
+| Barlow Condensed (bundled in `res/font`, copied from `kart/`; also in `assets/fonts` for the map page) | - | OFL-1.1 | numbers font |
+| three.js (`assets/three/three.module.min.js` and `three.core.min.js`, unmodified from `build/` of the npm package `three` 0.185.1, tarball integrity `sha512-5aojFCXKwnjBRZvUnt3WFfEcvUJgkN5LlijRFN95hMy8WVkG4I0QNcJE+OuWvuJ0bOdStrbfXn0pkd6/QyiAlg==`, licence text in `assets/three/LICENSE.txt`) | 0.185.1 | MIT | 3D car on the map (MapLibre custom layer) |
 
 It also uses the AndroidX Compose, activity, lifecycle, core-ktx and coroutines libraries listed for the Android app.
 
