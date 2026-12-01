@@ -28,17 +28,19 @@ data class CameraTarget(val lat: Double, val lon: Double, val bearing: Double, v
  * del rumbo, una distancia en metros proporcional al zoom (un 30 % de una pantalla de [SCREEN_PX]
  * píxeles CSS a ese zoom): así el auto queda en el tercio inferior de la pantalla.
  */
-class CameraFollow(private val settings: MapSettings) {
+class CameraFollow(private val settings: MapSettings, private val initialBearing: Double = 0.0) {
     var mode: CameraMode = CameraMode.FOLLOW
 
     private var bearing: Double? = null
     private var lastT: Long = 0L
     private var zoom: Double = ZOOM_NEAR
+    private var lastFix: Fix? = null
 
-    /** Camino del auto: null en FREE o si el fijo es poco fiable (precisión peor que 30 m). */
+    /** Cámara para este fijo: null en FREE o si el fijo es poco fiable (precisión peor que 30 m). */
     fun onFix(f: Fix): CameraTarget? {
-        if (mode == CameraMode.FREE) return null
         if ((f.accM ?: 0.0) > MAX_ACC_M) return null
+        lastFix = f
+        if (mode == CameraMode.FREE) return null
 
         val speed = f.speedMps ?: 0.0
         val target = f.bearingDeg
@@ -52,13 +54,19 @@ class CameraFollow(private val settings: MapSettings) {
         }
         lastT = f.tNs
         zoom = zoomFor(speed * 3.6)
-        val b = bearing ?: 0.0
+        val b = bearing ?: norm(initialBearing)
 
         val metersAhead = AHEAD_FRACTION * SCREEN_PX * metersPerPixel(f.lat, zoom)
         val rad = Math.toRadians(b)
         val dLat = metersAhead * cos(rad) / METERS_PER_DEG
         val dLon = metersAhead * kotlin.math.sin(rad) / (METERS_PER_DEG * cos(Math.toRadians(f.lat)).coerceAtLeast(0.01))
         return CameraTarget(f.lat + dLat, f.lon + dLon, b, min(MAX_PITCH, settings.maxPitch), zoom)
+    }
+
+    /** Vuelve a FOLLOW y devuelve la cámara del último fijo bueno (null si aún no hubo ninguno). */
+    fun recenter(): CameraTarget? {
+        mode = CameraMode.FOLLOW
+        return lastFix?.let { onFix(it) }
     }
 
     companion object {

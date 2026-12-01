@@ -1,6 +1,7 @@
 package com.tisma.nav
 
 import android.Manifest
+import android.app.Activity
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -8,6 +9,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -40,6 +43,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,14 +55,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.WebViewAssetLoader
 import com.tisma.nav.follow.CameraFollow
 import com.tisma.nav.follow.CameraMode
+import com.tisma.nav.follow.GpsEvent
 import com.tisma.nav.follow.LocationSource
+import com.tisma.nav.follow.LocationUi
+import com.tisma.nav.follow.locationUiOf
 import com.tisma.nav.map.LatLon
 import com.tisma.nav.map.MapBridge
 import com.tisma.nav.map.MapLoadState
@@ -70,6 +79,7 @@ import com.tisma.nav.map.mapLoadStateOf
 import com.tisma.nav.ui.BarlowCondensed
 import com.tisma.nav.ui.NavColors
 import com.tisma.nav.ui.NavTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.onSubscription
 import kotlin.math.roundToInt
 
@@ -81,6 +91,9 @@ const val ATTRIBUTION_URL = "https://www.openstreetmap.org/copyright"
 private const val MAP_URL = "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/assets/map/index.html"
 
 /** Cámara inicial: lat, lon, rumbo, inclinación, zoom (Montevideo). Sólo aquí: map.js la recibe en init. */
+/** Sin fijos en este tiempo, la velocidad en pantalla pasa a «—». */
+private const val SPEED_STALE_MS = 3000L
+
 private val DEFAULT_CAMERA = doubleArrayOf(-34.9058, -56.1913, 0.0, 60.0, 14.0)
 
 class MainActivity : ComponentActivity() {
@@ -109,23 +122,47 @@ private fun MapScreen() {
     // La cámara sobrevive a la recreación de la actividad (al girar no se recrea: configChanges).
     var camera by rememberSaveable { mutableStateOf(DEFAULT_CAMERA) }
 
-    // Seguimiento del auto: sin permiso de ubicación queda en FREE y se ofrece «Activar ubicación».
-    val follow = remember { CameraFollow(MapSettings()) }
+    // Seguimiento del auto: sin permiso preciso de ubicación queda en FREE y se ofrece activarlo.
+    val follow = remember { CameraFollow(MapSettings(), initialBearing = camera[2]) }
     var mode by remember { mutableStateOf(CameraMode.FREE) }
     var speedKmh by remember { mutableStateOf<Int?>(null) }
-    var hasLocation by remember { mutableStateOf(hasLocationPermission(context)) }
+    var gpsOff by remember { mutableStateOf(false) }
+    var askedBefore by remember { mutableStateOf(false) }
+    var permTick by remember { mutableIntStateOf(0) } // sube al volver de ajustes o del diálogo
+    val locationUi = remember(permTick, askedBefore) { currentLocationUi(context, askedBefore) }
+    val hasLocation = locationUi == LocationUi.ACTIVE
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        hasLocation = hasLocationPermission(context)
+        askedBefore = true
+        permTick++
     }
+    // Los fijos sólo mueven la cámara con el mapa ya cargado.
+    val mapReady by rememberUpdatedState(state == MapLoadState.Ready)
     LaunchedEffect(hasLocation) {
         follow.mode = if (hasLocation) CameraMode.FOLLOW else CameraMode.FREE
         mode = follow.mode
     }
+    // Un fijo viejo no debe dejar una velocidad que ya no es cierta: tras 3 s sin fijos se borra.
+    var lastFixAt by remember { mutableStateOf(0L) }
+    LaunchedEffect(lastFixAt) {
+        delay(SPEED_STALE_MS)
+        speedKmh = null
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // El GPS sólo corre con la app visible (STARTED); la navegación en segundo plano vendrá con un
+    // servicio en primer plano.
     LaunchedEffect(hasLocation, bridge) {
         if (!hasLocation) return@LaunchedEffect
-        LocationSource(context).fixes().collect { fix ->
-            speedKmh = fix.speedMps?.let { (it * 3.6).roundToInt() }
-            follow.onFix(fix)?.let { bridge.setCamera(it.lat, it.lon, it.bearing, it.pitch, it.zoom, 1000) }
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            LocationSource(context).events().collect { ev ->
+                when (ev) {
+                    is GpsEvent.Enabled -> gpsOff = !ev.on
+                    is GpsEvent.Position -> {
+                        speedKmh = ev.fix.speedMps?.let { (it * 3.6).roundToInt() }
+                        lastFixAt = SystemClock.elapsedRealtime()
+                        if (mapReady) follow.onFix(ev.fix)?.let { bridge.setCamera(it.lat, it.lon, it.bearing, it.pitch, it.zoom, 1000) }
+                    }
+                }
+            }
         }
     }
 
@@ -150,11 +187,13 @@ private fun MapScreen() {
         }
     }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, webView) {
         val observer = LifecycleEventObserver { _, e ->
             when (e) {
-                Lifecycle.Event.ON_RESUME -> webView.onResume()
+                Lifecycle.Event.ON_RESUME -> {
+                    webView.onResume()
+                    permTick++ // quizá volvió de los ajustes con el permiso cambiado
+                }
                 Lifecycle.Event.ON_PAUSE -> webView.onPause()
                 else -> Unit
             }
@@ -181,7 +220,7 @@ private fun MapScreen() {
             )
         }
 
-        speedKmh?.let {
+        if (hasLocation) {
             Column(
                 Modifier
                     .align(Alignment.BottomStart)
@@ -190,19 +229,38 @@ private fun MapScreen() {
                     .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
-                Text("$it", color = NavColors.Text, fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = 56.sp)
+                Text(speedKmh?.toString() ?: "—", color = NavColors.Text, fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = 56.sp)
                 Text("km/h", color = NavColors.Secondary, fontFamily = BarlowCondensed, fontSize = 16.sp)
             }
+        }
+
+        if (gpsOff && hasLocation) {
+            Text(
+                "GPS apagado",
+                color = NavColors.Background,
+                fontFamily = BarlowCondensed,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 8.dp)
+                    .background(NavColors.Estimated, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            )
         }
 
         if (!hasLocation || mode == CameraMode.FREE) {
             Button(
                 onClick = {
-                    if (hasLocation) {
-                        follow.mode = CameraMode.FOLLOW
-                        mode = CameraMode.FOLLOW
-                    } else {
-                        permissionLauncher.launch(
+                    when {
+                        hasLocation -> {
+                            mode = CameraMode.FOLLOW
+                            val t = follow.recenter()
+                            if (t != null && mapReady) bridge.setCamera(t.lat, t.lon, t.bearing, t.pitch, t.zoom, 500)
+                        }
+                        locationUi.opensSettings -> openAppSettings(context)
+                        else -> permissionLauncher.launch(
                             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
                         )
                     }
@@ -211,7 +269,7 @@ private fun MapScreen() {
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(end = 16.dp, bottom = 28.dp),
-            ) { Text(if (hasLocation) "Centrar" else "Activar ubicación") }
+            ) { Text(if (hasLocation) "Centrar" else locationUi.label) }
         }
 
         Text(
@@ -251,9 +309,29 @@ private fun OfflineNotice(modifier: Modifier, onRetry: () -> Unit) {
     }
 }
 
-private fun hasLocationPermission(context: Context): Boolean =
-    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+private fun currentLocationUi(context: Context, askedBefore: Boolean): LocationUi {
+    fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
+    val activity = context as? Activity
+    val rationale = activity?.let {
+        ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.ACCESS_FINE_LOCATION)
+    } ?: false
+    return locationUiOf(
+        fine = granted(Manifest.permission.ACCESS_FINE_LOCATION),
+        coarse = granted(Manifest.permission.ACCESS_COARSE_LOCATION),
+        askedBefore = askedBefore,
+        rationale = rationale,
+    )
+}
+
+/** Ajustes de la app, para cuando el sistema ya no vuelve a pedir el permiso. */
+private fun openAppSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+    }
+}
 
 /** "lat,lon,bearing,pitch,zoom" de map.js; null si no son 5 números. */
 private fun parseCamera(detail: String): DoubleArray? {

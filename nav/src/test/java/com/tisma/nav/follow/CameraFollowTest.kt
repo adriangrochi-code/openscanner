@@ -95,4 +95,24 @@ class CameraFollowTest {
         val cerca = CameraFollow(MapSettings()).onFix(fix(0, 10.0, 0.0))!!
         assertTrue(cerca.lat - -34.9 < norte.lat - -34.9)
     }
+
+    @Test
+    fun `primer fijo parado sin rumbo conserva el rumbo del mapa`() {
+        val f = CameraFollow(MapSettings(), initialBearing = 123.0)
+        assertEquals(123.0, f.onFix(fix(0, 0.0, null))!!.bearing, 1e-6)
+        // Al arrancar toma el rumbo real sin suavizar desde el del mapa.
+        assertEquals(10.0, f.onFix(fix(1, 50.0, 10.0))!!.bearing, 1e-6)
+    }
+
+    @Test
+    fun `recentrar devuelve la ultima camara y vuelve a FOLLOW`() {
+        val f = CameraFollow(MapSettings())
+        assertNull(f.recenter())
+        f.mode = CameraMode.FREE
+        assertNull(f.onFix(fix(0, 50.0, 90.0)))
+        val t = f.recenter()
+        assertNotNull(t)
+        assertEquals(CameraMode.FOLLOW, f.mode)
+        assertTrue(t!!.lon > -56.19)
+    }
 }
