@@ -12,7 +12,8 @@ import java.util.Locale
 /**
  * Puente tipado Kotlin ↔ map.js. Hacia JS llama a las funciones globales `init`, `setCamera` y
  * `applySettings`; desde JS recibe `NavBridge.post(evento, detalle)` en [events]
- * ("ready", "loaded", "error", "fps", "camera", "userdrag", "longpress"; ver la cabecera de map.js).
+ * ("ready", "loaded", "error", "fps", "camera", "userdrag", "longpress"; ver la cabecera de map.js;
+ * "road" y "carfail" vienen de car.js).
  */
 class MapBridge(private val webView: WebView) {
     private val _events = MutableSharedFlow<Pair<String, String>>(
@@ -62,6 +63,17 @@ class MapBridge(private val webView: WebView) {
     /** Pin violeta del destino; null lo quita. */
     fun setDestination(p: LatLon?) =
         run(if (p == null) "setDestination(null)" else "setDestination([${n(p.lon)},${n(p.lat)}])")
+
+    /**
+     * Auto 3D en la posición del GPS, girado a `bearingDeg` (el rumbo de la cámara); se desliza 1 s
+     * desde donde estaba. `visible` false lo oculta (sin fijo bueno). También fija el punto donde
+     * car.js busca el nombre de la vía (evento "road").
+     */
+    fun setCar(lat: Double, lon: Double, bearingDeg: Double, visible: Boolean) =
+        run("setCar(${n(lat)},${n(lon)},${n(bearingDeg)},$visible)")
+
+    /** Velocidad de la burbuja junto al auto, en km/h; null muestra «—». */
+    fun setSpeed(kmh: Int?) = run("setSpeed(${kmh ?: "null"})")
 
     // Diagnóstico (temporal): el informe vuelve por el evento "diag".
     fun requestDiag() = run("diagReport()")

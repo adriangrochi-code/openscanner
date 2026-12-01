@@ -16,6 +16,31 @@ Branch `scanner/next`. Newest first. Each entry says what was done, what was tes
   BUNDLED_DLLS.txt still says what would be owed if that ever changed. The scanner app stays AGPL-3.0; the LICENSE
   file waits for the owner's direct confirmation.
 
+## 2026-12-01: Ruta 3D (`:nav` 0.2.0), immersive style with the scanner palette
+
+- New look: the UI and the map use the scanner palette (dark greys, purple accent, Barlow Condensed numbers);
+  hillshaded terrain, bridges with a shadow and border, tunnels dashed under the streets.
+- Destination by long press on the map (purple pin), OSRM route drawn as a bright purple line with a glow, an arrow at
+  the next manoeuvre and a card with the next instruction and its distance (✕ clears it); the routing server is
+  credited on screen with a "Corregí el mapa" link while a route is shown.
+- 3D car: a stylised car built from boxes and cylinders (no third-party model) with three.js 0.185.1 (MIT, bundled
+  in `assets/three`, checksum in THIRD_PARTY.md) as a MapLibre custom layer: light grey body, dark glass, pink tail
+  lights and a purple halo on the ground. About 4.5 m long at real scale, never smaller than 48 CSS px on screen;
+  placed on the terrain elevation, turned to the camera bearing, sliding 1 s between GPS fixes; the map only repaints
+  while it moves. ALTA and MEDIA show it; BAJA does not load three.js at all (the speed goes back to the box at the
+  bottom left, as it also does if the car fails to load on the phone).
+- Speed bubble to the right of the car (purple border, km/h from the GPS) and a road-name pill at the bottom centre
+  (the name of the street under the car, from the map's own street data, updated once per second; hidden when there
+  is no name; cut to 40 characters with "…").
+- Tested: unit tests (roadLabel, car3d per quality, settings JSON), build, and the map page in headless Chromium with
+  an empty style (car, halo, bubble at zoom 14/17/19 and hidden in BAJA). Not run on a phone yet.
+- What to check on the Honor Magic 6 Lite:
+  1. Legibility at night and in daylight: car, route, pill, bubble, instruction card, attribution.
+  2. The car: on the road (not sunk into or floating above the terrain, also on hills), pointing the right way,
+     sliding smoothly between fixes, readable when zoomed out.
+  3. The road-name pill: right name, not flickering at crossings.
+  4. Smoothness with the 3D car: the fps chip in ALTA and MEDIA, compared with the 0.1.0 results; BAJA as fallback.
+
 ## 2026-12-01: Ruta 3D (`:nav` 0.1.0), final review fixes
 
 - How to measure: **measure while driving** (or as a passenger), with the map following the car. The meter only

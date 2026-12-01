@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -91,6 +93,7 @@ import com.tisma.nav.map.UserAgent
 import com.tisma.nav.map.errorTextOf
 import com.tisma.nav.map.loadSources
 import com.tisma.nav.map.mapLoadStateOf
+import com.tisma.nav.map.roadLabel
 import com.tisma.nav.ui.Attribution
 import com.tisma.nav.ui.BarlowCondensed
 import com.tisma.nav.ui.NavColors
@@ -311,6 +314,14 @@ private fun MapScreen() {
     }
     // Un fijo viejo no debe dejar una velocidad que ya no es cierta: tras 3 s sin fijos se borra.
     var lastFixAt by remember { mutableStateOf(0L) }
+    // Auto 3D: rumbo con el que se dibuja (el de la cámara siguiendo; si no, el del GPS en marcha),
+    // nombre de la vía bajo el auto y si car.js no pudo dibujarlo (vuelve la velocidad de abajo).
+    var carBearing by remember { mutableStateOf(camera[2]) }
+    var roadName by remember { mutableStateOf<String?>(null) }
+    var carFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(speedKmh, bridge, state) {
+        if (state == MapLoadState.Ready) bridge?.setSpeed(speedKmh)
+    }
     LaunchedEffect(lastFixAt) {
         delay(SPEED_STALE_MS)
         speedKmh = null
@@ -327,9 +338,13 @@ private fun MapScreen() {
                     is GpsEvent.Position -> {
                         speedKmh = ev.fix.speedMps?.let { (it * 3.6).roundToInt() }
                         lastFixAt = SystemClock.elapsedRealtime()
-                        if (mapReady) follow.onFix(ev.fix)?.let { bridge?.setCamera(it.lat, it.lon, it.bearing, it.pitch, it.zoom, 1000) }
-                        if ((ev.fix.accM ?: 0.0) <= 30.0) {
+                        val cam = if (mapReady) follow.onFix(ev.fix) else null
+                        cam?.let { bridge?.setCamera(it.lat, it.lon, it.bearing, it.pitch, it.zoom, 1000) }
+                        if ((ev.fix.accM ?: 0.0) <= CameraFollow.MAX_ACC_M) {
                             val pos = LatLon(ev.fix.lat, ev.fix.lon)
+                            val gpsBearing = ev.fix.bearingDeg?.takeIf { (ev.fix.speedMps ?: 0.0) > CameraFollow.MIN_TURN_SPEED_MPS }
+                            carBearing = cam?.bearing ?: gpsBearing ?: carBearing
+                            if (mapReady) bridge?.setCar(pos.lat, pos.lon, carBearing, true)
                             lastPos = pos
                             val dest = destination
                             val r = route
@@ -356,6 +371,8 @@ private fun MapScreen() {
         bridge.events.onSubscription { if (state is MapLoadState.Loading) webView.loadUrl(MAP_URL) }.collect { (event, detail) ->
             when (event) {
                 "ready" -> {
+                    carFailed = false
+                    roadName = null
                     val c = camera
                     bridge.init(MapStyle.initJson(sources, prefs.mapSettings, LatLon(c[0], c[1])))
                     bridge.setCamera(c[0], c[1], c[2], c[3], c[4], 0)
@@ -377,6 +394,8 @@ private fun MapScreen() {
                     lastPos?.let { requestRoute(it, dest, queue = true) }
                 }
                 "diag" -> diagJs = detail
+                "road" -> roadName = roadLabel(detail)
+                "carfail" -> carFailed = true
                 "fps" -> detail.toDoubleOrNull()?.let {
                     fpsMeter.add(it)?.let { r ->
                         FpsResultStore.save(context, fpsMeter.quality, r)
@@ -560,7 +579,8 @@ private fun MapScreen() {
             )
         }
 
-        if (hasLocation) {
+        // Con el auto 3D la velocidad va en la burbuja junto al auto (car.js); sin él, aquí abajo.
+        if (hasLocation && (!prefs.mapSettings.car3d || carFailed)) {
             Column(
                 Modifier
                     .align(Alignment.BottomStart)
@@ -610,6 +630,26 @@ private fun MapScreen() {
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(end = 16.dp, bottom = 28.dp),
             ) { Text(if (hasLocation) "Centrar" else locationUi.label) }
+        }
+
+        // Nombre de la vía bajo el auto: píldora abajo al centro, por encima de los botones.
+        roadName?.let { name ->
+            Text(
+                name,
+                color = NavColors.Text,
+                fontFamily = BarlowCondensed,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 18.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = 24.dp, end = 24.dp, bottom = 92.dp)
+                    .widthIn(max = 320.dp)
+                    .background(NavColors.Panel, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
         }
 
         // Con una ruta en pantalla, la política del servidor de rutas pide nombrarlo y ofrecer el

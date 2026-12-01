@@ -25,8 +25,8 @@ android {
         applicationId = "com.tisma.nav"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         // Sólo ARM de 64 bits, como :app y :kart.
         ndk { abiFilters += listOf("arm64-v8a") }
         val escaped = navContactEmail.replace("\\", "\\\\").replace("\"", "\\\"")

@@ -9,7 +9,9 @@
 //   "camera"  "lat,lon,bearing,pitch,zoom" al terminar cada movimiento
 //   "userdrag" el usuario arrastró o giró el mapa con el dedo (no un movimiento del programa)
 //   "longpress" "lat,lon" donde el usuario mantuvo apretado el mapa (elige el destino)
-// Kotlin también llama a setRoute(coords, flecha, rumbo), clearRoute() y setDestination(punto).
+// Kotlin también llama a setRoute(coords, flecha, rumbo), clearRoute() y setDestination(punto);
+// el auto 3D, la burbuja de velocidad y el nombre de la vía están en car.js (setCar, setSpeed,
+// eventos "road" y "carfail").
 'use strict';
 
 var map = null;
@@ -83,6 +85,7 @@ function init(cfg) {
     addBridgesAndTunnels();
     setBuildings(settings.buildings3d);
     addRouteLayers();
+    carInstall(map, settings.car3d); // arriba de todo: el auto tapa calles, ruta y textos
     // Si llega tarde (tras "timeout"), igual se avisa: la pantalla vuelve al mapa.
     loaded = true;
     map.resize();
@@ -244,6 +247,7 @@ function applySettings(s) {
   if (loaded) {
     map.setTerrain({ source: 'nav-relieve', exaggeration: s.exaggeration });
     setBuildings(s.buildings3d);
+    carSetEnabled(s.car3d);
   }
   setFps(s.showFps);
 }

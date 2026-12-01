@@ -11,12 +11,27 @@
     /* El mapa ocupa la ventana con posición fija: no depende de la cadena de alturas en % (en el
        WebView del Honor el contenedor quedaba con alto 0 y MapLibre usaba su alto de reserva, 300 px). */
     #map { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: #26262B; }
+    /* Barlow Condensed (OFL), la misma de la interfaz, para la burbuja de velocidad. */
+    @font-face { font-family: 'Barlow Condensed'; font-weight: 600; src: url('../fonts/barlow_condensed_semibold.ttf'); }
+    /* Burbuja de velocidad a la derecha del auto: car.js la mueve con transform en cada cuadro. */
+    #speed {
+      position: fixed; left: 0; top: 0; z-index: 2; pointer-events: none; will-change: transform;
+      display: flex; align-items: baseline; gap: 3px; padding: 2px 10px;
+      background: rgba(30, 30, 34, 0.85); border: 2px solid #B36BFF; border-radius: 14px;
+      font-family: 'Barlow Condensed', sans-serif; font-weight: 600; color: #E8E8EC; white-space: nowrap;
+    }
+    #speed[hidden] { display: none; }
+    #speed-n { font-size: 26px; line-height: 1.1; }
+    #speed-u { font-size: 13px; color: #9C9CA6; }
   </style>
 </head>
 <body>
   <div id="map"></div>
+  <div id="speed" hidden><span id="speed-n">—</span><span id="speed-u">km/h</span></div>
   <script src="../maplibre/maplibre-gl.js"></script>
   <script src="palette.js"></script>
+  <!-- Auto 3D: three.js (MIT, assets/three) se importa desde car.js sólo si el auto se muestra. -->
+  <script src="car.js"></script>
   <script src="map.js"></script>
 </body>
 </html>
