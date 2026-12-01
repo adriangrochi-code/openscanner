@@ -135,9 +135,11 @@ nativo sin tocar lo demás.
 - **Teléfono de prueba:** Honor Magic 6 Lite (gama media, Snapdragon 6 Gen 1). La prueba de
   fluidez se mide ahí. Honor cierra apps en segundo plano de forma agresiva: la app pide quedar
   fuera del ahorro de batería y lo explica en pantalla.
-- **Identificación ante los servicios públicos:** User-Agent `Ruta3D-prueba/0.1 (Android)`, sin
-  datos personales; el email de contacto se agrega cuando el dueño lo dé (decisión del diseñador:
-  alcanza para el uso de prueba).
+- **Identificación ante los servicios públicos:** User-Agent `Ruta3D-prueba/0.1 (Android; <email>)`
+  con el email de contacto que dio el dueño. Como el repositorio es público, el email **no se
+  escribe en el código ni en este documento**: se lee al compilar de `local.properties`
+  (`nav.contactEmail`, no versionado) o de una variable/secreto del CI, y llega a la app por
+  `BuildConfig`. Sin el valor, el User-Agent va sin email.
 
 ## Lo que queda al constructor
 
@@ -148,7 +150,6 @@ nativo sin tocar lo demás.
 
 ## Preguntas abiertas
 
-- Email de contacto para el User-Agent.
 - Nombre definitivo de la app.
 - País de prueba (se asume Uruguay; los datos son mundiales).
 
