@@ -27,7 +27,7 @@ class MapStyleTest {
         assertTrue(json, json.contains("\"url\":\"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png\""))
         assertTrue(json, json.contains("\"encoding\":\"terrarium\""))
         assertTrue(json, json.contains("\"tileSize\":256"))
-        assertTrue(json, json.contains("\"maxzoom\":15"))
+        assertTrue(json, json.contains("\"maxzoom\":14"))
         assertTrue(json, json.contains("\"exaggeration\":1.3"))
         assertTrue(json, json.contains("\"maxPitch\":70"))
         assertTrue(json, json.contains("\"buildings3d\":true"))

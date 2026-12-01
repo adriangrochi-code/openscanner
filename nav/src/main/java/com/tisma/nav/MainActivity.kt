@@ -1,9 +1,11 @@
 package com.tisma.nav
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.RenderProcessGoneDetail
@@ -12,7 +14,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,15 +45,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.WebViewAssetLoader
+import com.tisma.nav.follow.CameraFollow
+import com.tisma.nav.follow.CameraMode
+import com.tisma.nav.follow.LocationSource
 import com.tisma.nav.map.LatLon
 import com.tisma.nav.map.MapBridge
 import com.tisma.nav.map.MapLoadState
@@ -58,9 +67,11 @@ import com.tisma.nav.map.MapStyle
 import com.tisma.nav.map.UserAgent
 import com.tisma.nav.map.loadSources
 import com.tisma.nav.map.mapLoadStateOf
+import com.tisma.nav.ui.BarlowCondensed
 import com.tisma.nav.ui.NavColors
 import com.tisma.nav.ui.NavTheme
 import kotlinx.coroutines.flow.onSubscription
+import kotlin.math.roundToInt
 
 /** Atribución exigida por los datos; siempre visible sobre el mapa y abre [ATTRIBUTION_URL]. */
 const val ATTRIBUTION = "© OpenStreetMap · © OpenMapTiles · OpenFreeMap · Mapzen/AWS Terrain Tiles"
@@ -98,6 +109,26 @@ private fun MapScreen() {
     // La cámara sobrevive a la recreación de la actividad (al girar no se recrea: configChanges).
     var camera by rememberSaveable { mutableStateOf(DEFAULT_CAMERA) }
 
+    // Seguimiento del auto: sin permiso de ubicación queda en FREE y se ofrece «Activar ubicación».
+    val follow = remember { CameraFollow(MapSettings()) }
+    var mode by remember { mutableStateOf(CameraMode.FREE) }
+    var speedKmh by remember { mutableStateOf<Int?>(null) }
+    var hasLocation by remember { mutableStateOf(hasLocationPermission(context)) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        hasLocation = hasLocationPermission(context)
+    }
+    LaunchedEffect(hasLocation) {
+        follow.mode = if (hasLocation) CameraMode.FOLLOW else CameraMode.FREE
+        mode = follow.mode
+    }
+    LaunchedEffect(hasLocation, bridge) {
+        if (!hasLocation) return@LaunchedEffect
+        LocationSource(context).fixes().collect { fix ->
+            speedKmh = fix.speedMps?.let { (it * 3.6).roundToInt() }
+            follow.onFix(fix)?.let { bridge.setCamera(it.lat, it.lon, it.bearing, it.pitch, it.zoom, 1000) }
+        }
+    }
+
     LaunchedEffect(bridge) {
         // La página se carga al suscribirse, así no se pierde el "ready" de map.js.
         bridge.events.onSubscription { webView.loadUrl(MAP_URL) }.collect { (event, detail) ->
@@ -108,6 +139,11 @@ private fun MapScreen() {
                     bridge.setCamera(c[0], c[1], c[2], c[3], c[4], 0)
                 }
                 "camera" -> parseCamera(detail)?.let { camera = it }
+                // El usuario movió el mapa con el dedo: se deja de seguir al auto.
+                "userdrag" -> {
+                    follow.mode = CameraMode.FREE
+                    mode = CameraMode.FREE
+                }
                 "fps" -> Unit // El medidor en pantalla llega con los ajustes de calidad.
                 else -> state = mapLoadStateOf(event, detail)
             }
@@ -143,6 +179,39 @@ private fun MapScreen() {
                     webView.reload()
                 },
             )
+        }
+
+        speedKmh?.let {
+            Column(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = 16.dp, bottom = 28.dp)
+                    .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text("$it", color = NavColors.Text, fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = 56.sp)
+                Text("km/h", color = NavColors.Secondary, fontFamily = BarlowCondensed, fontSize = 16.sp)
+            }
+        }
+
+        if (!hasLocation || mode == CameraMode.FREE) {
+            Button(
+                onClick = {
+                    if (hasLocation) {
+                        follow.mode = CameraMode.FOLLOW
+                        mode = CameraMode.FOLLOW
+                    } else {
+                        permissionLauncher.launch(
+                            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(end = 16.dp, bottom = 28.dp),
+            ) { Text(if (hasLocation) "Centrar" else "Activar ubicación") }
         }
 
         Text(
@@ -181,6 +250,10 @@ private fun OfflineNotice(modifier: Modifier, onRetry: () -> Unit) {
         Button(onClick = onRetry) { Text("Reintentar") }
     }
 }
+
+private fun hasLocationPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
 /** "lat,lon,bearing,pitch,zoom" de map.js; null si no son 5 números. */
 private fun parseCamera(detail: String): DoubleArray? {

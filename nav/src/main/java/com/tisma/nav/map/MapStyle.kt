@@ -8,13 +8,13 @@ data class MapSettings(
     val showFps: Boolean = true,
 )
 
-/** URLs de assets/config/sources.json. El relieve es terrarium de 256 px hasta el zoom 15. */
+/** URLs de assets/config/sources.json. El relieve es terrarium de 256 px hasta el zoom 14 (MapLibre exige que el zoom máximo del relieve del terreno no pase del de la fuente). */
 data class Sources(
     val styleUrl: String,
     val terrainUrl: String,
     val terrainEncoding: String = "terrarium",
     val terrainTileSize: Int = 256,
-    val terrainMaxZoom: Int = 15,
+    val terrainMaxZoom: Int = 14,
 )
 
 /** Punto geográfico en grados. */

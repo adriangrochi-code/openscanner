@@ -5,6 +5,7 @@
 //   "error"   no se pudo cargar ("style": falló el estilo; "timeout": no cargó a tiempo)
 //   "fps"     cuadros por segundo del último segundo
 //   "camera"  "lat,lon,bearing,pitch,zoom" al terminar cada movimiento
+//   "userdrag" el usuario arrastró o giró el mapa con el dedo (no un movimiento del programa)
 'use strict';
 
 var map = null;
@@ -48,6 +49,10 @@ function init(cfg) {
     // Si llega tarde (tras "timeout"), igual se avisa: la pantalla vuelve al mapa.
     loaded = true;
     post('loaded', '');
+  });
+  // originalEvent existe sólo si el gesto lo hizo el usuario; jumpTo/easeTo de Kotlin no lo tienen.
+  ['dragstart', 'rotatestart', 'pitchstart'].forEach(function (name) {
+    map.on(name, function (e) { if (e.originalEvent) post('userdrag', name); });
   });
   map.on('moveend', function () {
     var c = map.getCenter();

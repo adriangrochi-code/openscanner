@@ -4,6 +4,10 @@
     <!-- El mapa base y el relieve se piden por internet desde el WebView. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Seguimiento del auto con el GPS (LocationManager, sin Play Services). -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
     <application
         android:label="@string/app_name"
         android:icon="@android:drawable/ic_dialog_map"
