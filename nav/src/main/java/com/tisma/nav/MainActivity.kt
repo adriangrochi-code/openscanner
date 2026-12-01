@@ -1,8 +1,12 @@
 package com.tisma.nav
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -10,6 +14,7 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +32,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,6 +50,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.WebViewAssetLoader
+import com.tisma.nav.map.LatLon
 import com.tisma.nav.map.MapBridge
 import com.tisma.nav.map.MapLoadState
 import com.tisma.nav.map.MapSettings
@@ -54,14 +62,15 @@ import com.tisma.nav.ui.NavColors
 import com.tisma.nav.ui.NavTheme
 import kotlinx.coroutines.flow.onSubscription
 
-/** Atribución exigida por los datos; siempre visible sobre el mapa. */
-const val ATTRIBUTION = "© OpenStreetMap · OpenFreeMap · Mapzen/AWS Terrain Tiles"
+/** Atribución exigida por los datos; siempre visible sobre el mapa y abre [ATTRIBUTION_URL]. */
+const val ATTRIBUTION = "© OpenStreetMap · © OpenMapTiles · OpenFreeMap · Mapzen/AWS Terrain Tiles"
+const val ATTRIBUTION_URL = "https://www.openstreetmap.org/copyright"
 
 /** Página del mapa, servida desde assets por WebViewAssetLoader (dominio seguro de Android). */
 private const val MAP_URL = "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/assets/map/index.html"
 
-/** Cámara inicial: lat, lon, rumbo, inclinación, zoom (Santiago, con cordillera de fondo). */
-private val DEFAULT_CAMERA = doubleArrayOf(-33.4378, -70.6505, 0.0, 60.0, 14.0)
+/** Cámara inicial: lat, lon, rumbo, inclinación, zoom (Montevideo). Sólo aquí: map.js la recibe en init. */
+private val DEFAULT_CAMERA = doubleArrayOf(-34.9058, -56.1913, 0.0, 60.0, 14.0)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,10 +83,18 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MapScreen() {
     val context = LocalContext.current
-    val webView = remember { createMapWebView(context) }
-    val bridge = remember { MapBridge(webView) }
-    val initJson = remember { MapStyle.initJson(loadSources(context), MapSettings()) }
     var state by remember { mutableStateOf<MapLoadState>(MapLoadState.Loading) }
+    // Si el proceso de render del WebView muere, se crea otro WebView (nueva generación); la cámara
+    // guardada vuelve con el "ready" de la página nueva.
+    var generation by remember { mutableIntStateOf(0) }
+    val webView = remember(generation) {
+        createMapWebView(context, onRenderGone = {
+            state = MapLoadState.Loading
+            generation++
+        })
+    }
+    val bridge = remember(webView) { MapBridge(webView) }
+    val sources = remember { loadSources(context) }
     // La cámara sobrevive a la recreación de la actividad (al girar no se recrea: configChanges).
     var camera by rememberSaveable { mutableStateOf(DEFAULT_CAMERA) }
 
@@ -86,8 +103,8 @@ private fun MapScreen() {
         bridge.events.onSubscription { webView.loadUrl(MAP_URL) }.collect { (event, detail) ->
             when (event) {
                 "ready" -> {
-                    bridge.init(initJson)
                     val c = camera
+                    bridge.init(MapStyle.initJson(sources, MapSettings(), LatLon(c[0], c[1])))
                     bridge.setCamera(c[0], c[1], c[2], c[3], c[4], 0)
                 }
                 "camera" -> parseCamera(detail)?.let { camera = it }
@@ -114,7 +131,7 @@ private fun MapScreen() {
     }
 
     Box(Modifier.fillMaxSize().background(NavColors.Background)) {
-        AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
+        key(webView) { AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize()) }
 
         when (val s = state) {
             MapLoadState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -138,6 +155,7 @@ private fun MapScreen() {
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(bottom = 4.dp)
                 .background(Color(0xAA0B0D10), RoundedCornerShape(6.dp))
+                .clickable { openInBrowser(context, ATTRIBUTION_URL) }
                 .padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
@@ -170,8 +188,18 @@ private fun parseCamera(detail: String): DoubleArray? {
     return if (parts.size == 5 && parts.all { it.isFinite() }) parts.toDoubleArray() else null
 }
 
+/** Abre un enlace en el navegador del teléfono, nunca dentro del WebView del mapa. */
+private fun openInBrowser(context: Context, url: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        // Sin navegador instalado: no hay nada que abrir.
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
-private fun createMapWebView(context: Context): WebView {
+private fun createMapWebView(context: Context, onRenderGone: () -> Unit): WebView {
     val assetLoader = WebViewAssetLoader.Builder()
         .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
         .build()
@@ -185,6 +213,21 @@ private fun createMapWebView(context: Context): WebView {
         webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 assetLoader.shouldInterceptRequest(request.url)
+
+            // El WebView sólo muestra nuestras páginas; cualquier otro enlace va al navegador.
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (request.url.host == WebViewAssetLoader.DEFAULT_DOMAIN && request.url.scheme == "https") return false
+                if (request.hasGesture()) openInBrowser(view.context, request.url.toString())
+                return true
+            }
+
+            // Si muere el proceso de render, este WebView ya no sirve: onRenderGone cambia la
+            // generación, Compose lo quita de la pantalla y lo destruye (onDispose) y crea otro.
+            // Devolver true evita que se cierre la app.
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                onRenderGone()
+                return true
+            }
         }
     }
 }

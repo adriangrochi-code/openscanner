@@ -17,12 +17,16 @@ data class Sources(
     val terrainMaxZoom: Int = 15,
 )
 
+/** Punto geográfico en grados. */
+data class LatLon(val lat: Double, val lon: Double)
+
 /** Arma los objetos JSON que recibe map.js. Sin dependencias de Android, para probarlo en la JVM. */
 object MapStyle {
-    /** Objeto de `init(cfg)` en map.js. */
-    fun initJson(sources: Sources, settings: MapSettings): String = buildString {
+    /** Objeto de `init(cfg)` en map.js; `center` es la cámara inicial (MapLibre la quiere [lon, lat]). */
+    fun initJson(sources: Sources, settings: MapSettings, center: LatLon): String = buildString {
         append('{')
         append("\"styleUrl\":").append(str(sources.styleUrl)).append(',')
+        append("\"center\":[").append(num(center.lon)).append(',').append(num(center.lat)).append("],")
         append("\"terrain\":{")
         append("\"url\":").append(str(sources.terrainUrl)).append(',')
         append("\"encoding\":").append(str(sources.terrainEncoding)).append(',')

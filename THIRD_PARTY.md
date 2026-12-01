@@ -44,7 +44,7 @@ The larger Depth Anything 3 models (Large, Giant, Nested) are CC BY-NC (non-comm
 It also uses the AndroidX Compose, activity, lifecycle, core-ktx and coroutines libraries listed for the Android app.
 
 Map data, downloaded at run time (not bundled), always credited on screen as
-«© OpenStreetMap · OpenFreeMap · Mapzen/AWS Terrain Tiles»:
+«© OpenStreetMap · © OpenMapTiles · OpenFreeMap · Mapzen/AWS Terrain Tiles» (tapping it opens openstreetmap.org/copyright):
 
 | Data | Source | Licence / terms |
 |---|---|---|

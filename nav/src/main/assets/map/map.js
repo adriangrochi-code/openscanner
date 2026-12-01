@@ -29,7 +29,7 @@ function init(cfg) {
   map = new maplibregl.Map({
     container: 'map',
     style: cfg.styleUrl,
-    center: [-70.6505, -33.4378],
+    center: cfg.center, // [lon, lat]: la cámara inicial la decide Kotlin.
     zoom: 14,
     pitch: 60,
     maxPitch: cfg.maxPitch,
@@ -66,7 +66,7 @@ function addTerrain(t) {
   map.addLayer({
     id: 'nav-sombreado', type: 'hillshade', source: 'nav-sombreado',
     paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#5a5040' },
-  }, firstLayerOf('building') || firstSymbolLayer());
+  }, hillshadeBefore());
   map.setTerrain({ source: 'nav-relieve', exaggeration: t.exaggeration });
   map.setSky({
     'sky-color': '#5d8fc9', 'horizon-color': '#cfe0f2', 'fog-color': '#e6eef6',
@@ -76,41 +76,80 @@ function addTerrain(t) {
 
 // Puentes y túneles sobre la capa "transportation" (esquema OpenMapTiles): brunnel dice si es
 // puente o túnel y layer su nivel; los niveles altos se dibujan encima y con más sombra.
+// Sólo clases de calle que el estilo liberty dibuja a ese zoom (sin senderos, huellas ni vías férreas).
+var ROAD_GROUPS = [
+  { name: 'principales', classes: ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'], minzoom: 12 },
+  { name: 'calles', classes: ['minor'], minzoom: 13.5 },
+  { name: 'servicio', classes: ['service'], minzoom: 15.5 },
+];
+
 function addBridgesAndTunnels() {
   var src = sourceOfLayer('transportation');
   if (!src) return;
-  var level = ['coalesce', ['to-number', ['get', 'layer']], 1];
-  var isBridge = ['==', ['get', 'brunnel'], 'bridge'];
-  var isTunnel = ['==', ['get', 'brunnel'], 'tunnel'];
+  var level = ['number', ['get', 'layer'], 1];
   var beforeBridges = firstLayerWithPrefix('bridge_') || firstSymbolLayer();
-  var base = { source: src, 'source-layer': 'transportation', minzoom: 12, layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': level } };
 
-  map.addLayer(Object.assign({}, base, {
-    id: 'nav-puentes-sombra', type: 'line', filter: isBridge,
-    paint: {
-      'line-color': 'rgba(0,0,0,0.35)', 'line-blur': 3, 'line-translate': [3, 4],
-      'line-width': ['interpolate', ['exponential', 1.2], ['zoom'], 12, ['+', 2, level], 20, ['+', 24, ['*', 4, level]]],
-    },
-  }), beforeBridges);
-  map.addLayer(Object.assign({}, base, {
-    id: 'nav-puentes-borde', type: 'line', filter: isBridge,
-    paint: {
-      'line-color': '#ffffff', 'line-opacity': 0.9,
-      'line-width': ['interpolate', ['exponential', 1.2], ['zoom'], 12, 2, 20, 26],
-    },
-  }), beforeBridges);
-
-  // Túneles: los de estilo a media opacidad y encima una línea punteada.
-  map.getStyle().layers.forEach(function (l) {
-    if (l.type === 'line' && l.id.indexOf('tunnel_') === 0) map.setPaintProperty(l.id, 'line-opacity', 0.5);
+  // Primero todas las sombras y después todos los bordes: una sombra nunca tapa un borde.
+  ROAD_GROUPS.forEach(function (g) {
+    map.addLayer(Object.assign({}, roadLayer(src, g, 'bridge', level), {
+      id: 'nav-puentes-sombra-' + g.name,
+      paint: {
+        'line-color': 'rgba(0,0,0,0.35)', 'line-blur': 3, 'line-translate': [3, 4],
+        'line-width': ['interpolate', ['exponential', 1.2], ['zoom'], 12, ['+', 2, level], 20, ['+', 24, ['*', 4, level]]],
+      },
+    }), beforeBridges);
   });
-  map.addLayer(Object.assign({}, base, {
-    id: 'nav-tuneles', type: 'line', filter: isTunnel,
-    paint: {
-      'line-color': '#5c6670', 'line-opacity': 0.5, 'line-dasharray': [2, 2],
-      'line-width': ['interpolate', ['exponential', 1.2], ['zoom'], 12, 1, 20, 8],
-    },
-  }), firstSymbolLayer());
+  ROAD_GROUPS.forEach(function (g) {
+    map.addLayer(Object.assign({}, roadLayer(src, g, 'bridge', level), {
+      id: 'nav-puentes-borde-' + g.name,
+      paint: {
+        'line-color': '#ffffff', 'line-opacity': 0.9,
+        'line-width': ['interpolate', ['exponential', 1.2], ['zoom'], 12, 2, 20, 26],
+      },
+    }), beforeBridges);
+  });
+
+  // Túneles: las capas tunnel_* del estilo a media opacidad (respetando su aparición por zoom) y,
+  // justo encima de la última, una línea punteada; quedan bajo las calles de superficie.
+  var tunnels = map.getStyle().layers.filter(function (l) { return l.type === 'line' && l.id.indexOf('tunnel_') === 0; });
+  tunnels.forEach(function (l) {
+    var o = halfOpacity(map.getPaintProperty(l.id, 'line-opacity'));
+    if (o !== null) map.setPaintProperty(l.id, 'line-opacity', o);
+  });
+  var afterTunnels = tunnels.length ? layerAfter(tunnels[tunnels.length - 1].id) : firstSymbolLayer();
+  ROAD_GROUPS.forEach(function (g) {
+    map.addLayer(Object.assign({}, roadLayer(src, g, 'tunnel', level), {
+      id: 'nav-tuneles-' + g.name,
+      paint: {
+        'line-color': '#5c6670', 'line-opacity': 0.5, 'line-dasharray': [2, 2],
+        'line-width': ['interpolate', ['exponential', 1.2], ['zoom'], 12, 1, 20, 8],
+      },
+    }), afterTunnels);
+  });
+}
+
+function roadLayer(src, group, brunnel, level) {
+  return {
+    type: 'line', source: src, 'source-layer': 'transportation', minzoom: group.minzoom,
+    filter: ['all', ['==', ['get', 'brunnel'], brunnel], ['match', ['get', 'class'], group.classes, true, false]],
+    layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': level },
+  };
+}
+
+// La mitad de la opacidad actual: un número, o las salidas de un interpolate por zoom (así se
+// conserva la aparición gradual del estilo). null si es otra expresión: se deja como está.
+function halfOpacity(o) {
+  if (o === undefined || o === null) return 0.5;
+  if (typeof o === 'number') return o * 0.5;
+  if (Array.isArray(o) && o[0] === 'interpolate' && Array.isArray(o[2]) && o[2][0] === 'zoom') {
+    var out = o.slice();
+    for (var i = 4; i < out.length; i += 2) {
+      if (typeof out[i] !== 'number') return null;
+      out[i] = out[i] * 0.5;
+    }
+    return out;
+  }
+  return null;
 }
 
 function setBuildings(on) {
@@ -123,9 +162,18 @@ function sourceOfLayer(sourceLayer) {
   var l = map.getStyle().layers.find(function (x) { return x['source-layer'] === sourceLayer; });
   return l ? l.source : null;
 }
-function firstLayerOf(sourceLayer) {
-  var l = map.getStyle().layers.find(function (x) { return x['source-layer'] === sourceLayer; });
-  return l ? l.id : undefined;
+// El sombreado va bajo el agua, los aeropuertos y todas las calles: no oscurece puentes ni caminos.
+function hillshadeBefore() {
+  var l = map.getStyle().layers.find(function (x) {
+    return x['source-layer'] === 'waterway' || x['source-layer'] === 'transportation' ||
+      x.id.indexOf('waterway') === 0 || x.id === 'aeroway_fill';
+  });
+  return l ? l.id : firstSymbolLayer();
+}
+function layerAfter(id) {
+  var layers = map.getStyle().layers;
+  var i = layers.findIndex(function (x) { return x.id === id; });
+  return i >= 0 && i + 1 < layers.length ? layers[i + 1].id : undefined;
 }
 function firstLayerWithPrefix(prefix) {
   var l = map.getStyle().layers.find(function (x) { return x.id.indexOf(prefix) === 0; });
