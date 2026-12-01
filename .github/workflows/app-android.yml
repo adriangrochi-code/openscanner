@@ -6,6 +6,7 @@ on:
       - "app/**"
       - "ins/**"
       - "kart/**"
+      - "nav/**"
       - "tools/fake_tisma_cloud.py"
       - "build.gradle.kts"
       - "settings.gradle.kts"
@@ -26,9 +27,12 @@ jobs:
           java-version: "17"
 
       - name: Compilar y pruebas de unidad
+        env:
+          # Email de contacto del User-Agent de :nav (secreto: nunca en archivos del repositorio).
+          NAV_CONTACT_EMAIL: ${{ secrets.NAV_CONTACT_EMAIL }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :ins:test :app:assembleDebug :app:testDebugUnitTest :kart:assembleDebug :kart:testDebugUnitTest
+          ./gradlew --no-daemon :ins:test :app:assembleDebug :app:testDebugUnitTest :kart:assembleDebug :kart:testDebugUnitTest :nav:testDebugUnitTest :nav:assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
@@ -40,4 +44,10 @@ jobs:
         with:
           name: kart-debug-apk
           path: kart/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nav-debug-apk
+          path: nav/build/outputs/apk/debug/*.apk
           retention-days: 14
