@@ -141,6 +141,23 @@ nativo sin tocar lo demás.
   (`nav.contactEmail`, no versionado) o de una variable/secreto del CI, y llega a la app por
   `BuildConfig`. Sin el valor, el User-Agent va sin email.
 
+## Estilo visual (decisión del dueño, 2026-12-01)
+
+Objetivo de referencia: la navegación «inmersiva» estilizada (vista 3D detrás del auto, ruta
+brillante con flecha de maniobra, auto 3D, burbuja de velocidad máxima, nombre de la vía abajo,
+puentes con volumen), como idea, no como copia de ningún producto. **Paleta: la del escáner**
+(`app/.../ui/Theme.kt`): fondo grafito `#26262B`, barra `#1E1E22`, paneles `#2C2C31`, campos
+`#3A3A40`, divisores `#3F3F46`; acento violeta `#8B2FE0` (ruta, botón principal), violeta claro
+`#B36BFF` (brillo de la ruta, títulos), `#4E2577` (selección); OK `#5BD47A`, aviso `#F2B84B`;
+texto `#E8E8EC` / `#9C9CA6` / `#66666F`. El estilo del mapa (tierra, calles, edificios, agua) se
+arma en esos grises con la ruta en violeta brillante, y la interfaz de la app usa la misma
+paleta (reemplaza la del kart en `:nav`).
+
+Orden: parte 2 = «que se vea así» (estilo de mapa propio en la paleta del escáner, ruta con
+brillo y flecha, auto 3D, burbuja de velocidad, nombre de la vía); parte 3 = capa 3D propia
+(calles con volumen, puentes levantados con columnas, carriles); después semáforos, árboles,
+avisos, rutas locales y descargas.
+
 ## Lo que queda al constructor
 
 - Diseño visual exacto de las pantallas (tomar el estilo de la app de kart: fondo oscuro,
