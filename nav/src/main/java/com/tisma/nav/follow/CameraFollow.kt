@@ -28,7 +28,7 @@ data class CameraTarget(val lat: Double, val lon: Double, val bearing: Double, v
  * del rumbo, una distancia en metros proporcional al zoom (un 30 % de una pantalla de [SCREEN_PX]
  * píxeles CSS a ese zoom): así el auto queda en el tercio inferior de la pantalla.
  */
-class CameraFollow(private val settings: MapSettings, private val initialBearing: Double = 0.0) {
+class CameraFollow(var settings: MapSettings, private val initialBearing: Double = 0.0) {
     var mode: CameraMode = CameraMode.FOLLOW
 
     private var bearing: Double? = null

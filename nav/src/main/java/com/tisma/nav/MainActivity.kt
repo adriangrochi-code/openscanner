@@ -71,7 +71,6 @@ import com.tisma.nav.follow.locationUiOf
 import com.tisma.nav.map.LatLon
 import com.tisma.nav.map.MapBridge
 import com.tisma.nav.map.MapLoadState
-import com.tisma.nav.map.MapSettings
 import com.tisma.nav.map.MapStyle
 import com.tisma.nav.map.UserAgent
 import com.tisma.nav.map.loadSources
@@ -79,6 +78,10 @@ import com.tisma.nav.map.mapLoadStateOf
 import com.tisma.nav.ui.BarlowCondensed
 import com.tisma.nav.ui.NavColors
 import com.tisma.nav.ui.NavTheme
+import com.tisma.nav.ui.PrefsStore
+import com.tisma.nav.ui.QualitySheet
+import com.tisma.nav.ui.UserPrefs
+import com.tisma.nav.perf.FpsStats
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.onSubscription
 import kotlin.math.roundToInt
@@ -90,10 +93,10 @@ const val ATTRIBUTION_URL = "https://www.openstreetmap.org/copyright"
 /** Página del mapa, servida desde assets por WebViewAssetLoader (dominio seguro de Android). */
 private const val MAP_URL = "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/assets/map/index.html"
 
-/** Cámara inicial: lat, lon, rumbo, inclinación, zoom (Montevideo). Sólo aquí: map.js la recibe en init. */
 /** Sin fijos en este tiempo, la velocidad en pantalla pasa a «—». */
 private const val SPEED_STALE_MS = 3000L
 
+/** Cámara inicial: lat, lon, rumbo, inclinación, zoom (Montevideo). Sólo aquí: map.js la recibe en init. */
 private val DEFAULT_CAMERA = doubleArrayOf(-34.9058, -56.1913, 0.0, 60.0, 14.0)
 
 class MainActivity : ComponentActivity() {
@@ -123,7 +126,18 @@ private fun MapScreen() {
     var camera by rememberSaveable { mutableStateOf(DEFAULT_CAMERA) }
 
     // Seguimiento del auto: sin permiso preciso de ubicación queda en FREE y se ofrece activarlo.
-    val follow = remember { CameraFollow(MapSettings(), initialBearing = camera[2]) }
+    // Calidad y medidor guardados: sobreviven al WebView nuevo y a reiniciar la app.
+    var prefs by remember { mutableStateOf(PrefsStore.load(context)) }
+    var showSheet by remember { mutableStateOf(false) }
+    val fpsStats = remember(generation) { FpsStats() }
+    var fpsChip by remember { mutableStateOf<String?>(null) }
+    val follow = remember { CameraFollow(prefs.mapSettings, initialBearing = camera[2]) }
+    // Cambio de calidad: se aplica en caliente al mapa y a la inclinación del seguimiento.
+    LaunchedEffect(prefs, bridge, state) {
+        follow.settings = prefs.mapSettings
+        if (state == MapLoadState.Ready) bridge.applySettings(prefs.mapSettings)
+        if (!prefs.showFps) fpsChip = null
+    }
     var mode by remember { mutableStateOf(CameraMode.FREE) }
     var speedKmh by remember { mutableStateOf<Int?>(null) }
     var gpsOff by remember { mutableStateOf(false) }
@@ -172,7 +186,7 @@ private fun MapScreen() {
             when (event) {
                 "ready" -> {
                     val c = camera
-                    bridge.init(MapStyle.initJson(sources, MapSettings(), LatLon(c[0], c[1])))
+                    bridge.init(MapStyle.initJson(sources, prefs.mapSettings, LatLon(c[0], c[1])))
                     bridge.setCamera(c[0], c[1], c[2], c[3], c[4], 0)
                 }
                 "camera" -> parseCamera(detail)?.let { camera = it }
@@ -181,7 +195,12 @@ private fun MapScreen() {
                     follow.mode = CameraMode.FREE
                     mode = CameraMode.FREE
                 }
-                "fps" -> Unit // El medidor en pantalla llega con los ajustes de calidad.
+                "fps" -> detail.toDoubleOrNull()?.let {
+                    fpsStats.add(it)
+                    fpsChip = if (prefs.showFps && fpsStats.count >= 5) {
+                        "${it.roundToInt()} fps · ${fpsStats.verdict}"
+                    } else null
+                }
                 else -> state = mapLoadStateOf(event, detail)
             }
         }
@@ -217,6 +236,46 @@ private fun MapScreen() {
                     state = MapLoadState.Loading
                     webView.reload()
                 },
+            )
+        }
+
+        fpsChip?.let { chip ->
+            Text(
+                chip,
+                color = NavColors.Text,
+                fontFamily = BarlowCondensed,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = 12.dp, top = 8.dp)
+                    .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+
+        Text(
+            "Calidad",
+            color = NavColors.Text,
+            fontFamily = BarlowCondensed,
+            fontSize = 14.sp,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(end = 12.dp, top = 8.dp)
+                .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
+                .clickable { showSheet = true }
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+
+        if (showSheet) {
+            QualitySheet(
+                prefs = prefs,
+                onChange = {
+                    prefs = it
+                    PrefsStore.save(context, it)
+                },
+                onDismiss = { showSheet = false },
             )
         }
 

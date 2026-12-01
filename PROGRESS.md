@@ -16,6 +16,20 @@ Branch `scanner/next`. Newest first. Each entry says what was done, what was tes
   BUNDLED_DLLS.txt still says what would be owed if that ever changed. The scanner app stays AGPL-3.0; the LICENSE
   file waits for the owner's direct confirmation.
 
+## 2026-12-01: Ruta 3D (`:nav` 0.1.0), test build for smoothness
+
+- What the build does: 3D map (terrain + buildings) in a WebView, follow mode with the car in the lower third,
+  and a "Calidad" button (top right) with ALTA / MEDIA / BAJA and an FPS meter switch. The choice is saved
+  (SharedPreferences), survives a WebView rebuild and a restart, and is applied without reloading the map; the
+  follow camera uses the pitch of the chosen quality. The top-left chip shows the fps of the last second and a
+  verdict from the last 30 s: "Fluido" (p10 >= 30), "Aceptable" (p10 >= 20), else "Lento".
+- What to measure on the Honor Magic 6 Lite (nothing was run on a phone yet; only unit tests and compilation):
+  1. Verdict in a city with buildings (e.g. Montevideo centre), map still, then panning and rotating, 1-2 min.
+  2. Verdict following on a road (real driving or a passenger), at city and at road speed.
+  3. The same with quality ALTA and then MEDIA (and BAJA if needed): note fps (chip), verdict, and whether it
+     feels smooth, plus heat and battery over 10 min.
+  If ALTA is "Lento" but MEDIA is "Fluido", the default should become MEDIA.
+
 ## 2026-11-30: kart app 0.2, final review fixes
 
 - Automatic finish line: no longer placed at the first point above 5 m/s (usually the pits, so a session could get
