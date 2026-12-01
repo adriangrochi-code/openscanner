@@ -1,6 +1,7 @@
 package com.tisma.nav.route
 
 import com.tisma.nav.map.LatLon
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,5 +52,39 @@ class RerouteTest {
         val off30 = LatLon(30.0 / 111_195.0, 0.005)
         assertFalse(r.onFix(s(0.0), off30, route))
         assertFalse(r.onFix(s(10.0), off30, route))
+    }
+
+    @Test
+    fun `tras fallos seguidos espera 2 4 8 s y como mucho 30 s`() {
+        val r = Reroute()
+        assertFalse(r.onFix(s(0.0), off50, route))
+        assertTrue(r.onFix(s(5.0), off50, route))
+        r.onFailure()
+        assertFalse(r.onFix(s(6.0), off50, route))
+        assertTrue(r.onFix(s(7.0), off50, route)) // 2 s
+        r.onFailure()
+        assertFalse(r.onFix(s(10.5), off50, route))
+        assertTrue(r.onFix(s(11.0), off50, route)) // 4 s
+        r.onFailure()
+        assertFalse(r.onFix(s(18.5), off50, route))
+        assertTrue(r.onFix(s(19.0), off50, route)) // 8 s
+        r.onFailure(); r.onFailure(); r.onFailure()
+        assertFalse(r.onFix(s(48.5), off50, route))
+        assertTrue(r.onFix(s(49.0), off50, route)) // tope 30 s (no 64 s)
+    }
+
+    @Test
+    fun `un éxito vuelve a la espera de 1 s`() {
+        assertEquals(1.0, Reroute.backoffS(0), 1e-9)
+        assertEquals(2.0, Reroute.backoffS(1), 1e-9)
+        assertEquals(16.0, Reroute.backoffS(4), 1e-9)
+        assertEquals(30.0, Reroute.backoffS(5), 1e-9)
+        assertEquals(30.0, Reroute.backoffS(40), 1e-9)
+        val r = Reroute()
+        assertFalse(r.onFix(s(0.0), off50, route))
+        assertTrue(r.onFix(s(5.0), off50, route))
+        r.onFailure()
+        r.onSuccess()
+        assertTrue(r.onFix(s(6.0), off50, route))
     }
 }

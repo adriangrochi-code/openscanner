@@ -91,6 +91,7 @@ import com.tisma.nav.map.UserAgent
 import com.tisma.nav.map.errorTextOf
 import com.tisma.nav.map.loadSources
 import com.tisma.nav.map.mapLoadStateOf
+import com.tisma.nav.ui.Attribution
 import com.tisma.nav.ui.BarlowCondensed
 import com.tisma.nav.ui.NavColors
 import com.tisma.nav.ui.NavTheme
@@ -110,9 +111,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.onSubscription
 import kotlin.math.roundToInt
 
-/** Atribución exigida por los datos; siempre visible sobre el mapa y abre [ATTRIBUTION_URL]. */
-const val ATTRIBUTION = "© OpenStreetMap · © OpenMapTiles · OpenFreeMap · Mapzen/AWS Terrain Tiles"
-const val ATTRIBUTION_URL = "https://www.openstreetmap.org/copyright"
 
 /** Página del mapa, servida desde assets por WebViewAssetLoader (dominio seguro de Android). */
 private const val MAP_URL = "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/assets/map/index.html"
@@ -254,7 +252,7 @@ private fun MapScreen() {
     }
     // Ruta: destino elegido con un toque largo, ruta de OSRM y avance sobre ella.
     val scope = rememberCoroutineScope()
-    val routeClient = remember { RouteClient(sources.routingUrl, UserAgent.of(BuildConfig.CONTACT_EMAIL)) }
+    val routeClient = remember { RouteClient.shared(sources.routingUrl, UserAgent.of(BuildConfig.CONTACT_EMAIL)) }
     var destination by remember { mutableStateOf<LatLon?>(null) }
     var route by remember { mutableStateOf<Route?>(null) }
     var progress by remember { mutableStateOf<Progress?>(null) }
@@ -264,21 +262,42 @@ private fun MapScreen() {
     // El GPS se recoge en un LaunchedEffect largo: lee siempre los de la ruta actual.
     val routeProgress by rememberUpdatedState(remember(route) { route?.let { RouteProgress(it) } })
     val reroute by rememberUpdatedState(remember(route) { Reroute() })
+    // Destino elegido mientras corría otro pedido: se pide al terminar ése.
+    var pendingDest by remember { mutableStateOf<LatLon?>(null) }
     // Pide la ruta fuera del hilo principal (RouteClient usa Dispatchers.IO). Un pedido a la vez;
     // si falla queda el aviso y el mapa sigue igual (la ruta anterior, si había, no se borra).
-    fun requestRoute(from: LatLon, to: LatLon) {
-        if (routeBusy) return
+    // `queue`: si hay otro en curso, éste queda pendiente (toque largo) en vez de descartarse.
+    fun requestRoute(from: LatLon, to: LatLon, queue: Boolean = false) {
+        if (routeBusy) {
+            if (queue) pendingDest = to
+            return
+        }
         routeBusy = true
         routeError = null
         scope.launch {
-            routeClient.route(from, to)
-                .onSuccess { r ->
-                    if (destination == to) {
-                        route = r
-                        progress = RouteProgress(r).at(lastPos ?: from)
+            var target = to
+            var origin = from
+            while (true) {
+                val rr = reroute
+                routeClient.route(origin, target)
+                    .onSuccess { r ->
+                        rr.onSuccess()
+                        if (destination == target) {
+                            route = r
+                            progress = RouteProgress(r).at(lastPos ?: origin)
+                        }
                     }
-                }
-                .onFailure { if (destination == to) routeError = ROUTE_ERROR }
+                    .onFailure {
+                        rr.onFailure()
+                        if (destination == target) routeError = ROUTE_ERROR
+                    }
+                val next = pendingDest
+                pendingDest = null
+                if (next == null || next != destination) break
+                target = next
+                origin = lastPos ?: break
+                routeError = null
+            }
             routeBusy = false
         }
     }
@@ -287,6 +306,7 @@ private fun MapScreen() {
         route = null
         progress = null
         routeError = null
+        pendingDest = null
         bridge?.clearRoute()
     }
     // Un fijo viejo no debe dejar una velocidad que ya no es cierta: tras 3 s sin fijos se borra.
@@ -354,7 +374,7 @@ private fun MapScreen() {
                     routeError = null
                     bridge.clearRoute()
                     bridge.setDestination(dest)
-                    lastPos?.let { requestRoute(it, dest) }
+                    lastPos?.let { requestRoute(it, dest, queue = true) }
                 }
                 "diag" -> diagJs = detail
                 "fps" -> detail.toDoubleOrNull()?.let {
@@ -421,38 +441,44 @@ private fun MapScreen() {
             )
         }
 
-        if (destination != null) {
-            RouteCard(
-                text = when {
-                    route != null && nextStep != null -> Instructions.text(nextStep)
-                    routeError != null -> routeError!!
-                    routeBusy || route != null -> "Calculando ruta…"
-                    !hasLocation -> "Activá la ubicación para calcular la ruta"
-                    else -> "Esperando tu ubicación…"
-                },
-                distance = if (route != null && nextStep != null) progress?.let { Instructions.distance(it.distanceM) } else null,
-                warn = routeError != null,
-                onCancel = { cancelRoute() },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(start = 12.dp, end = 12.dp, top = 44.dp),
-            )
-        }
-
-        restartNotice?.let { n ->
-            Text(
-                "Mapa reiniciado ($n)",
-                color = NavColors.Text,
-                fontFamily = BarlowCondensed,
-                fontSize = 15.sp,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(top = 44.dp)
-                    .background(Color(0xAA1E1E22), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-            )
+        // Tarjeta de la ruta y aviso «Mapa reiniciado» apilados: nunca se tapan entre sí.
+        Column(
+            Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(start = 12.dp, end = 12.dp, top = 44.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (destination != null) {
+                // Tras un recálculo fallido sigue valiendo la ruta anterior: su indicación no va en
+                // color de aviso; el aviso sólo se ve cuando no hay ruta.
+                val showError = route == null && routeError != null
+                RouteCard(
+                    text = when {
+                        route != null && nextStep != null -> Instructions.text(nextStep)
+                        showError -> routeError!!
+                        routeBusy || route != null || lastPos != null -> "Calculando ruta…"
+                        !hasLocation -> "Activá la ubicación para calcular la ruta"
+                        else -> "Esperando tu ubicación…"
+                    },
+                    distance = if (route != null && nextStep != null) progress?.let { Instructions.distance(it.distanceM) } else null,
+                    warn = showError,
+                    onCancel = { cancelRoute() },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            restartNotice?.let { n ->
+                Text(
+                    "Mapa reiniciado ($n)",
+                    color = NavColors.Text,
+                    fontFamily = BarlowCondensed,
+                    fontSize = 15.sp,
+                    modifier = Modifier
+                        .background(Color(0xAA1E1E22), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
         }
 
         fpsChip?.let { chip ->
@@ -586,19 +612,39 @@ private fun MapScreen() {
             ) { Text(if (hasLocation) "Centrar" else locationUi.label) }
         }
 
-        Text(
-            text = ATTRIBUTION,
-            color = NavColors.Text,
-            fontSize = 11.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
+        // Con una ruta en pantalla, la política del servidor de rutas pide nombrarlo y ofrecer el
+        // enlace para corregir el mapa (se abre en el navegador, nunca en el WebView).
+        val routing = route != null
+        Column(
+            Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(bottom = 4.dp)
-                .background(Color(0xAA1E1E22), RoundedCornerShape(6.dp))
-                .clickable { openInBrowser(context, ATTRIBUTION_URL) }
-                .padding(horizontal = 8.dp, vertical = 3.dp),
-        )
+                .padding(bottom = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (routing) {
+                Text(
+                    "Corregí el mapa",
+                    color = NavColors.PurpleText,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .background(Color(0xAA1E1E22), RoundedCornerShape(6.dp))
+                        .clickable { openInBrowser(context, Attribution.FIX_THE_MAP_URL) }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+            Text(
+                text = Attribution.text(routing),
+                color = NavColors.Text,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .background(Color(0xAA1E1E22), RoundedCornerShape(6.dp))
+                    .clickable { openInBrowser(context, Attribution.URL) }
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
     }
 }
 
