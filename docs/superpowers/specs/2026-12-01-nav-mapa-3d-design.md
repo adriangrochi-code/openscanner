@@ -127,6 +127,18 @@ nativo sin tocar lo demás.
 - **Pruebas:** unitarias en la JVM para la caché por celdas, la regla de avisos, el recálculo de
   ruta, el texto de las indicaciones y el plan de descarga; el mapa se prueba en el teléfono.
 
+## Decisiones del dueño (2026-12-01)
+
+- **Voz y avisos «estándar»**, como Google Maps o Waze: siguen funcionando con la pantalla
+  apagada o con otra app abierta (servicio en primer plano de ubicación con notificación fija), y
+  bajan el volumen de la música mientras hablan (foco de audio transitorio).
+- **Teléfono de prueba:** Honor Magic 6 Lite (gama media, Snapdragon 6 Gen 1). La prueba de
+  fluidez se mide ahí. Honor cierra apps en segundo plano de forma agresiva: la app pide quedar
+  fuera del ahorro de batería y lo explica en pantalla.
+- **Identificación ante los servicios públicos:** User-Agent `Ruta3D-prueba/0.1 (Android)`, sin
+  datos personales; el email de contacto se agrega cuando el dueño lo dé (decisión del diseñador:
+  alcanza para el uso de prueba).
+
 ## Lo que queda al constructor
 
 - Diseño visual exacto de las pantallas (tomar el estilo de la app de kart: fondo oscuro,
@@ -136,6 +148,7 @@ nativo sin tocar lo demás.
 
 ## Preguntas abiertas
 
+- Email de contacto para el User-Agent.
 - Nombre definitivo de la app.
 - País de prueba (se asume Uruguay; los datos son mundiales).
 
