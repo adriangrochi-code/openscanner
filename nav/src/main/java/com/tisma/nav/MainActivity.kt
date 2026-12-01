@@ -4,6 +4,19 @@ import android.Manifest
 import android.app.Activity
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.view.View
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
+import androidx.compose.foundation.layout.Row
+import androidx.webkit.WebViewCompat
+import com.tisma.nav.map.ConsoleLine
+import com.tisma.nav.map.ConsoleLog
+import com.tisma.nav.map.NativeInfo
+import com.tisma.nav.map.formatDiagnostic
+import com.tisma.nav.ui.DiagToggle
+import com.tisma.nav.ui.DiagnosticPanel
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -127,9 +140,10 @@ private fun MapScreen() {
     val renderDeaths = remember { RenderDeaths() }
     var restartNotice by remember { mutableStateOf<Int?>(null) }
     // null si el teléfono no pudo crear el WebView (falta o se está actualizando el de sistema).
+    val consoleLog = remember { ConsoleLog() }
     val webView: WebView? = remember(generation) {
         try {
-            createMapWebView(context, onRenderGone = {
+            createMapWebView(context, consoleLog, onRenderGone = {
                 if (renderDeaths.onGone()) {
                     state = MapLoadState.Loading
                     restartNotice = renderDeaths.rebuilds
@@ -170,6 +184,31 @@ private fun MapScreen() {
     val fpsMeter = remember { FpsMeter() }
     var fpsResults by remember { mutableStateOf(FpsResultStore.load(context)) }
     var fpsChip by remember { mutableStateOf<String?>(null) }
+    // Diagnóstico temporal: informe de JS, texto armado y estado de los interruptores.
+    var showDiag by remember { mutableStateOf(false) }
+    var diagJs by remember { mutableStateOf<String?>(null) }
+    var diagText by remember { mutableStateOf("") }
+    var dTerrain by remember { mutableStateOf(true) }
+    var dSky by remember { mutableStateOf(true) }
+    var dBuildings by remember { mutableStateOf(true) }
+    var dShade by remember { mutableStateOf(true) }
+    var dSoftware by remember { mutableStateOf(false) }
+    LaunchedEffect(showDiag, webView, bridge) {
+        while (showDiag && webView != null) {
+            bridge?.requestDiag()
+            delay(300)
+            val info = NativeInfo(
+                webViewPackage = runCatching { WebViewCompat.getCurrentWebViewPackage(context) }.getOrNull()
+                    ?.let { "${it.packageName} ${it.versionName}" },
+                hardwareAccelerated = webView.isHardwareAccelerated,
+                width = webView.width,
+                height = webView.height,
+                layerType = webView.layerType,
+            )
+            diagText = formatDiagnostic(diagJs, info, consoleLog.snapshot())
+            delay(1700)
+        }
+    }
     LaunchedEffect(prefs) {
         if (fpsMeter.onPrefs(prefs.quality, prefs.showFps) || !prefs.showFps) fpsChip = null
     }
@@ -244,6 +283,7 @@ private fun MapScreen() {
                     follow.mode = CameraMode.FREE
                     mode = CameraMode.FREE
                 }
+                "diag" -> diagJs = detail
                 "fps" -> detail.toDoubleOrNull()?.let {
                     fpsMeter.add(it)?.let { r ->
                         FpsResultStore.save(context, fpsMeter.quality, r)
@@ -327,19 +367,57 @@ private fun MapScreen() {
             )
         }
 
-        Text(
-            "Calidad",
-            color = NavColors.Text,
-            fontFamily = BarlowCondensed,
-            fontSize = 14.sp,
-            modifier = Modifier
+        Row(
+            Modifier
                 .align(Alignment.TopEnd)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(end = 12.dp, top = 8.dp)
-                .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
-                .clickable { showSheet = true }
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-        )
+                .padding(end = 12.dp, top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "Diagnóstico",
+                color = NavColors.Text,
+                fontFamily = BarlowCondensed,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
+                    .clickable { showDiag = !showDiag }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+            Text(
+                "Calidad",
+                color = NavColors.Text,
+                fontFamily = BarlowCondensed,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
+                    .clickable { showSheet = true }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+
+        if (showDiag) {
+            DiagnosticPanel(
+                text = diagText,
+                toggles = listOf(
+                    DiagToggle("Relieve 3D", dTerrain) { dTerrain = it; bridge?.diagSet("terrain", it) },
+                    DiagToggle("Cielo", dSky) { dSky = it; bridge?.diagSet("sky", it) },
+                    DiagToggle("Edificios 3D", dBuildings) { dBuildings = it; bridge?.diagSet("buildings", it) },
+                    DiagToggle("Sombreado", dShade) { dShade = it; bridge?.diagSet("hillshade", it) },
+                    DiagToggle("WebView en software", dSoftware) {
+                        dSoftware = it
+                        webView?.setLayerType(if (it) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_HARDWARE, null)
+                    },
+                ),
+                onRepaint = { bridge?.diagRepaint() },
+                onCopy = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("diagnostico", diagText))
+                },
+                onClose = { showDiag = false },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
 
         if (showSheet) {
             QualitySheet(
@@ -494,7 +572,7 @@ private fun openInBrowser(context: Context, url: String) {
 
 /** Lanza si el teléfono no puede crear un WebView (por ejemplo, el WebView del sistema se está actualizando). */
 @SuppressLint("SetJavaScriptEnabled")
-private fun createMapWebView(context: Context, onRenderGone: () -> Unit): WebView {
+private fun createMapWebView(context: Context, consoleLog: ConsoleLog, onRenderGone: () -> Unit): WebView {
     val assetLoader = WebViewAssetLoader.Builder()
         .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
         .build()
@@ -505,6 +583,12 @@ private fun createMapWebView(context: Context, onRenderGone: () -> Unit): WebVie
         // Todas las peticiones del mapa (estilo, teselas, relieve) salen con este User-Agent.
         settings.userAgentString = UserAgent.of(BuildConfig.CONTACT_EMAIL)
         setBackgroundColor(android.graphics.Color.parseColor("#0B0D10"))
+        webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                consoleLog.add(ConsoleLine(m.messageLevel().name, m.message(), m.lineNumber()))
+                return false
+            }
+        }
         webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 assetLoader.shouldInterceptRequest(request.url)

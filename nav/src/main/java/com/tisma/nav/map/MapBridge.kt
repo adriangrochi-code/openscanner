@@ -46,6 +46,13 @@ class MapBridge(private val webView: WebView) {
 
     fun applySettings(s: MapSettings) = run("applySettings(${MapStyle.settingsJson(s)})")
 
+    // Diagnóstico (temporal): el informe vuelve por el evento "diag".
+    fun requestDiag() = run("diagReport()")
+
+    fun diagSet(name: String, on: Boolean) = run("diagSet('$name',$on)")
+
+    fun diagRepaint() = run("diagRepaint()")
+
     // evaluateJavascript debe llamarse en el hilo principal; post lo asegura desde cualquier hilo.
     private fun run(script: String) {
         webView.post { webView.evaluateJavascript(script, null) }

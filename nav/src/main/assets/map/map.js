@@ -53,6 +53,7 @@ function init(cfg) {
     fail('webgl:' + ((e && e.message) || e));
     return;
   }
+  diagInstall();
   map.on('error', function (e) {
     // Sin sourceId es el estilo: sin él no hay mapa. Una tesela que falla no tumba el mapa.
     var msg = e.error && e.error.message;
@@ -259,6 +260,98 @@ function setFps(on) {
     requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);
+}
+
+// ---- DIAGNÓSTICO (temporal, quitar junto con DiagnosticPanel.kt) ----------------------------
+var diag = { frames: 0, tiles: {}, errors: {}, lastErrors: [], skyOn: true, terrainOn: true };
+var SKY = {
+  'sky-color': '#5d8fc9', 'horizon-color': '#cfe0f2', 'fog-color': '#e6eef6',
+  'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.5, 'fog-ground-blend': 0.6, 'atmosphere-blend': 0.6,
+};
+
+function diagInstall() {
+  map.on('render', function () { diag.frames++; });
+  map.on('sourcedata', function (e) {
+    if (e.tile && e.sourceId) diag.tiles[e.sourceId] = (diag.tiles[e.sourceId] || 0) + 1;
+  });
+  map.on('error', function (e) {
+    var id = e.sourceId || '(estilo)';
+    diag.errors[id] = (diag.errors[id] || 0) + 1;
+    var er = e.error || {};
+    var host = '?';
+    try { host = new URL(er.url || '').host || '?'; } catch (x) { /* sin URL */ }
+    diag.lastErrors.push(id + ' host=' + host + ' http=' + (er.status === undefined ? '-' : er.status) +
+      ' tile=' + (e.tile ? 'sí' : 'no') + ' ' + String(er.message || '').slice(0, 80));
+    if (diag.lastErrors.length > 5) diag.lastErrors.shift();
+  });
+}
+
+function diagGl() {
+  var out = [];
+  try {
+    var c = document.createElement('canvas');
+    var gl = c.getContext('webgl2'); var v = 2;
+    if (!gl) { gl = c.getContext('webgl'); v = 1; }
+    if (!gl) return ['WebGL: no disponible'];
+    var ext = gl.getExtension('WEBGL_debug_renderer_info');
+    out.push('WebGL versión: ' + v + ' (' + gl.getParameter(gl.VERSION) + ')');
+    out.push('GL vendor: ' + (ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR) + ' (enmascarado)'));
+    out.push('GL renderer: ' + (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) + ' (enmascarado)'));
+    out.push('GL maxTextureSize: ' + gl.getParameter(gl.MAX_TEXTURE_SIZE));
+  } catch (e) { out.push('WebGL error: ' + e); }
+  return out;
+}
+
+function diagCounts(o) {
+  var k = Object.keys(o);
+  return k.length ? k.map(function (n) { return n + '=' + o[n]; }).join(' ') : '0';
+}
+
+function diagReport() {
+  var L = ['== JS =='];
+  try {
+    L = L.concat(diagGl());
+    if (!map) { L.push('map: null'); post('diag', L.join('\n')); return; }
+    var cv = map.getCanvas(); var c = map.getCenter();
+    L.push('isStyleLoaded: ' + map.isStyleLoaded() + ' · loaded(load): ' + loaded);
+    L.push('canvas buffer: ' + cv.width + 'x' + cv.height);
+    L.push('canvas client: ' + cv.clientWidth + 'x' + cv.clientHeight);
+    L.push('window inner: ' + window.innerWidth + 'x' + window.innerHeight + ' · dpr ' + window.devicePixelRatio);
+    L.push('zoom ' + map.getZoom().toFixed(2) + ' · pitch ' + map.getPitch().toFixed(1) +
+      ' · centro ' + c.lat.toFixed(5) + ',' + c.lng.toFixed(5));
+    L.push('terreno: ' + (map.getTerrain() ? 'ON' : 'OFF') + ' · cielo: ' + (diag.skyOn ? 'ON' : 'OFF'));
+    L.push('frames (render): ' + diag.frames);
+    L.push('teselas por fuente: ' + diagCounts(diag.tiles));
+    L.push('errores por fuente: ' + diagCounts(diag.errors));
+    diag.lastErrors.forEach(function (x) { L.push('  err ' + x); });
+    var hs = map.getLayer('nav-sombreado');
+    L.push('sombreado: ' + (hs ? map.getLayoutProperty('nav-sombreado', 'visibility') || 'visible' : 'sin capa'));
+  } catch (e) { L.push('diag error: ' + e); }
+  post('diag', L.join('\n'));
+}
+
+function diagSet(name, on) {
+  if (!map) return;
+  try {
+    if (name === 'terrain') {
+      diag.terrainOn = on;
+      var ex = settings && settings.terrain ? settings.terrain.exaggeration : 1;
+      map.setTerrain(on ? { source: 'nav-relieve', exaggeration: ex } : null);
+    } else if (name === 'sky') {
+      diag.skyOn = on;
+      map.setSky(on ? SKY : null);
+    } else if (name === 'buildings') {
+      setBuildings(on);
+    } else if (name === 'hillshade') {
+      if (map.getLayer('nav-sombreado')) map.setLayoutProperty('nav-sombreado', 'visibility', on ? 'visible' : 'none');
+    }
+  } catch (e) { console.error('diagSet ' + name + ': ' + e); }
+}
+
+function diagRepaint() {
+  if (!map) return;
+  map.resize();
+  map.triggerRepaint();
 }
 
 post('ready', '');
