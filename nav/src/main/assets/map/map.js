@@ -9,7 +9,8 @@
 //   "camera"  "lat,lon,bearing,pitch,zoom" al terminar cada movimiento
 //   "userdrag" el usuario arrastró o giró el mapa con el dedo (no un movimiento del programa)
 //   "longpress" "lat,lon" donde el usuario mantuvo apretado el mapa (elige el destino)
-// Kotlin también llama a setRoute(coords, flecha, rumbo), clearRoute() y setDestination(punto);
+// Kotlin también llama a setRoute(coords, flecha, rumbo), clearRoute(), setDestination(punto) y
+// setPuck(lat, lon, precisión, rumbo, visible) (punto de ubicación con el usuario quieto);
 // el auto 3D, la burbuja de velocidad y el nombre de la vía están en car.js (setCar, setSpeed,
 // eventos "road" y "carfail").
 'use strict';
@@ -296,9 +297,10 @@ var EMPTY = { type: 'FeatureCollection', features: [] };
 // el pin van arriba de todo para que se lean sobre calles y edificios.
 function addRouteLayers() {
   var before = firstSymbolLayer();
-  map.addSource('nav-ruta', { type: 'geojson', data: EMPTY });
-  map.addSource('nav-flecha', { type: 'geojson', data: EMPTY });
-  map.addSource('nav-destino', { type: 'geojson', data: EMPTY });
+  drawnKeys = {}; // fuentes nuevas, vacías
+  map.addSource('nav-ruta', { type: 'geojson', data: EMPTY, maxzoom: 16 });
+  map.addSource('nav-flecha', { type: 'geojson', data: EMPTY, maxzoom: 16 });
+  map.addSource('nav-destino', { type: 'geojson', data: EMPTY, maxzoom: 16 });
   map.addLayer({
     id: 'nav-ruta-brillo', type: 'line', source: 'nav-ruta',
     layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -371,14 +373,30 @@ function point(lonLat, props) {
   return { type: 'Feature', properties: props || {}, geometry: { type: 'Point', coordinates: lonLat } };
 }
 
+// Cada setData hace que el worker vuelva a cortar la GeoJSON en teselas y rehaga el dibujo: sólo se
+// llama a la fuente cuya clave cambió (Kotlin ya filtra con RouteDrawGate; esto es la red de abajo).
+var drawnKeys = {};
+function setSourceData(id, key, data) {
+  if (drawnKeys[id] === key) return;
+  drawnKeys[id] = key;
+  diag.setData[id] = (diag.setData[id] || 0) + 1;
+  map.getSource(id).setData(data);
+}
+
+function routeKey(c) {
+  return c && c.length > 1 ? c.length + ':' + c[0].join(',') + ':' + c[c.length - 1].join(',') : '';
+}
+
 function drawRoute() {
   if (!map || !map.getSource('nav-ruta')) return; // las capas se crean en "load"
   var d = routeData;
-  map.getSource('nav-ruta').setData(d.coords && d.coords.length > 1
+  setSourceData('nav-ruta', routeKey(d.coords), d.coords && d.coords.length > 1
     ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: d.coords } } : EMPTY);
-  map.getSource('nav-flecha').setData(d.coords && d.arrow
-    ? { type: 'FeatureCollection', features: [point(d.arrow, { bearing: d.bearing || 0 })] } : EMPTY);
-  map.getSource('nav-destino').setData(d.dest ? { type: 'FeatureCollection', features: [point(d.dest)] } : EMPTY);
+  var arrow = d.coords && d.arrow ? d.arrow : null;
+  setSourceData('nav-flecha', arrow ? arrow.join(',') + '@' + (d.bearing || 0) : '',
+    arrow ? { type: 'FeatureCollection', features: [point(arrow, { bearing: d.bearing || 0 })] } : EMPTY);
+  setSourceData('nav-destino', d.dest ? d.dest.join(',') : '',
+    d.dest ? { type: 'FeatureCollection', features: [point(d.dest)] } : EMPTY);
 }
 
 // coords: [[lon, lat], ...]; arrow: [lon, lat] o null; bearing: grados desde el norte.
@@ -397,6 +415,51 @@ function clearRoute() {
 function setDestination(lonLat) {
   routeData.dest = lonLat;
   drawRoute();
+}
+
+// ---- Punto de ubicación («¿dónde estoy?») -------------------------------------------------
+// Con el usuario quieto Kotlin muestra este punto en vez del auto 3D: un marcador DOM (no una
+// fuente GeoJSON, que con cada fijo volvería a cortar teselas). Punto #8B2FE0 con borde blanco,
+// círculo de precisión (radio = precisión del GPS en metros) y cono de rumbo si se conoce.
+var puck = { marker: null, el: null, acc: null, cone: null, lat: 0, accM: 0, zoomHooked: false };
+
+function puckEnsure() {
+  if (puck.marker || !map) return;
+  var el = document.createElement('div');
+  el.className = 'puck';
+  el.innerHTML = '<div class="puck-acc"></div><div class="puck-cone"></div><div class="puck-dot"></div>';
+  puck.el = el;
+  puck.acc = el.querySelector('.puck-acc');
+  puck.cone = el.querySelector('.puck-cone');
+  puck.marker = new maplibregl.Marker({ element: el, pitchAlignment: 'map', rotationAlignment: 'map' })
+    .setLngLat([0, 0]);
+  map.on('zoom', puckSize);
+}
+
+// Diámetro del círculo de precisión en px CSS; sólo cambia con el zoom o con un fijo.
+function puckSize() {
+  if (!puck.acc || !puck.el.parentNode) return;
+  var px = 2 * puck.accM / metersPerPixel(puck.lat, map.getZoom());
+  px = Math.min(Math.max(px, 0), 2000);
+  puck.acc.style.width = px + 'px';
+  puck.acc.style.height = px + 'px';
+}
+
+// heading: grados desde el norte o null (sin cono).
+function setPuck(lat, lon, accM, heading, visible) {
+  if (!map) return;
+  if (!visible) { if (puck.marker) puck.marker.remove(); return; }
+  puckEnsure();
+  puck.lat = lat;
+  puck.accM = accM > 0 ? accM : 0;
+  puck.marker.setLngLat([lon, lat]);
+  if (!puck.el.parentNode) puck.marker.addTo(map);
+  if (heading === null || heading === undefined) puck.cone.style.display = 'none';
+  else {
+    puck.cone.style.display = 'block';
+    puck.marker.setRotation(heading);
+  }
+  puckSize();
 }
 
 // Cuadros por segundo con requestAnimationFrame mientras showFps esté activo. Sólo cuenta con el
@@ -431,14 +494,26 @@ function setFps(on) {
 }
 
 // ---- DIAGNÓSTICO (temporal, quitar junto con DiagnosticPanel.kt) ----------------------------
-var diag = { frames: 0, tiles: {}, errors: {}, lastErrors: [], skyOn: true, terrainOn: true };
+var diag = { frames: 0, setData: {}, frameMs: [], lastFrame: 0, secFrames: 0, secMs: 0, secStart: 0, tiles: {}, errors: {}, lastErrors: [], skyOn: true, terrainOn: true };
 var SKY = {
   'sky-color': '#1E1E22', 'horizon-color': '#3A3A40', 'fog-color': '#26262B',
   'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.5, 'fog-ground-blend': 0.6, 'atmosphere-blend': 0.6,
 };
 
 function diagInstall() {
-  map.on('render', function () { diag.frames++; });
+  // Tiempo entre cuadros promediado por segundo (últimos 5 s): barato, una suma por cuadro.
+  map.on('render', function () {
+    diag.frames++;
+    var now = performance.now();
+    if (diag.lastFrame && now - diag.lastFrame < 500) { diag.secFrames++; diag.secMs += now - diag.lastFrame; }
+    diag.lastFrame = now;
+    if (!diag.secStart) diag.secStart = now;
+    if (now - diag.secStart >= 1000) {
+      if (diag.secFrames) diag.frameMs.push((diag.secMs / diag.secFrames).toFixed(1));
+      if (diag.frameMs.length > 5) diag.frameMs.shift();
+      diag.secFrames = 0; diag.secMs = 0; diag.secStart = now;
+    }
+  });
   map.on('sourcedata', function (e) {
     if (e.tile && e.sourceId) diag.tiles[e.sourceId] = (diag.tiles[e.sourceId] || 0) + 1;
   });
@@ -492,6 +567,8 @@ function diagReport() {
     L.push('terreno: ' + (map.getTerrain() ? 'ON' : 'OFF') + ' · cielo: ' + (diag.skyOn ? 'ON' : 'OFF'));
     L.push('frames (render): ' + diag.frames);
     L.push('teselas por fuente: ' + diagCounts(diag.tiles));
+    L.push('setData por fuente: ' + diagCounts(diag.setData));
+    L.push('ms por cuadro (prom. por s, últimos 5): ' + (diag.frameMs.join(' ') || '-'));
     L.push('errores por fuente: ' + diagCounts(diag.errors));
     diag.lastErrors.forEach(function (x) { L.push('  err ' + x); });
     var hs = map.getLayer('nav-sombreado');

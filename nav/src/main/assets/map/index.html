@@ -22,6 +22,14 @@
     }
     #speed[hidden] { display: none; }
     #speed-n { font-size: 26px; line-height: 1.1; }
+    /* Punto de ubicación (map.js setPuck): el marcador mide 0; las piezas se centran en él. */
+    .puck { width: 0; height: 0; pointer-events: none; }
+    .puck > div { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); }
+    .puck-acc { border-radius: 50%; background: rgba(179, 107, 255, 0.15); border: 1px solid rgba(179, 107, 255, 0.35); }
+    .puck-dot { width: 18px; height: 18px; border-radius: 50%; background: #8B2FE0; border: 3px solid #FFFFFF; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+    .puck-cone { display: none; width: 0; height: 0; transform: translate(-50%, -100%) !important;
+      border-left: 18px solid transparent; border-right: 18px solid transparent;
+      border-top: 44px solid rgba(139, 47, 224, 0.45); }
     #speed-u { font-size: 13px; color: #9C9CA6; }
   </style>
 </head>

@@ -86,6 +86,8 @@ import com.tisma.nav.follow.LocationUi
 import com.tisma.nav.follow.locationUiOf
 import com.tisma.nav.map.LatLon
 import com.tisma.nav.map.MapBridge
+import com.tisma.nav.map.PuckDecider
+import com.tisma.nav.map.RouteDrawGate
 import com.tisma.nav.map.MapLoadState
 import com.tisma.nav.map.MapStyle
 import com.tisma.nav.map.RenderDeaths
@@ -265,6 +267,9 @@ private fun MapScreen() {
     var routeBusy by remember { mutableStateOf(false) }
     var routeError by remember { mutableStateOf<String?>(null) }
     var lastPos by remember { mutableStateOf<LatLon?>(null) }
+    val puck = remember { PuckDecider() }
+    // Ruta, flecha y destino sólo se mandan a map.js cuando cambian (cada setData re-tesela).
+    val drawGate = remember { RouteDrawGate() }
     // El GPS se recoge en un LaunchedEffect largo: lee siempre los de la ruta actual.
     // Se arma una sola vez por ruta (al recibirla), no en cada fijo.
     var routeProgress by remember { mutableStateOf<RouteProgress?>(null) }
@@ -321,6 +326,7 @@ private fun MapScreen() {
         progress = null
         routeError = null
         pendingDest = null
+        drawGate.reset()
         bridge?.clearRoute()
     }
     // Un fijo viejo no debe dejar una velocidad que ya no es cierta: tras 3 s sin fijos se borra.
@@ -332,7 +338,12 @@ private fun MapScreen() {
     var bubbleShown by remember { mutableStateOf(false) }
     // Sin fijos (o con el GPS apagado) el auto se oculta: no queda quieto donde ya no está.
     fun hideCar() {
-        lastPos?.let { if (mapReady) bridge?.setCar(it.lat, it.lon, carBearing, false) }
+        lastPos?.let {
+            if (mapReady) {
+                bridge?.setCar(it.lat, it.lon, carBearing, false)
+                bridge?.setPuck(it.lat, it.lon, 0.0, null, false)
+            }
+        }
     }
     LaunchedEffect(speedKmh, bridge, state) {
         if (state == MapLoadState.Ready) bridge?.setSpeed(speedKmh)
@@ -363,7 +374,15 @@ private fun MapScreen() {
                             val pos = LatLon(ev.fix.lat, ev.fix.lon)
                             val gpsBearing = ev.fix.bearingDeg?.takeIf { (ev.fix.speedMps ?: 0.0) > CameraFollow.MIN_TURN_SPEED_MPS }
                             carBearing = cam?.bearing ?: gpsBearing ?: carBearing
-                            if (mapReady) bridge?.setCar(pos.lat, pos.lon, carBearing, true)
+                            // Quieto (o sin ruta y sin seguir): punto de ubicación en la posición real.
+                            val showPuck = puck.onFix(
+                                SystemClock.elapsedRealtime(), ev.fix.speedMps,
+                                hasRoute = route != null, following = follow.mode == CameraMode.FOLLOW,
+                            )
+                            if (mapReady) {
+                                bridge?.setCar(pos.lat, pos.lon, carBearing, !showPuck)
+                                bridge?.setPuck(pos.lat, pos.lon, ev.fix.accM ?: 0.0, ev.fix.bearingDeg, showPuck)
+                            }
                             lastPos = pos
                             val dest = destination
                             val r = route
@@ -390,6 +409,7 @@ private fun MapScreen() {
         bridge.events.onSubscription { if (state is MapLoadState.Loading) webView.loadUrl(MAP_URL) }.collect { (event, detail) ->
             when (event) {
                 "ready" -> {
+                    drawGate.reset()
                     bubbleShown = false
                     roadName = null
                     val c = camera
@@ -410,7 +430,9 @@ private fun MapScreen() {
                     progress = null
                     routeError = null
                     firstRetry.onSuccess()
+                    drawGate.reset()
                     bridge.clearRoute()
+                    drawGate.destChanged(dest)
                     bridge.setDestination(dest)
                     lastPos?.let { requestRoute(it, dest, queue = true) }
                 }
@@ -435,10 +457,12 @@ private fun MapScreen() {
     val nextStep = progress?.let { p -> route?.steps?.getOrNull(p.stepIndex) }
     LaunchedEffect(route, nextStep, destination, state, bridge) {
         if (state != MapLoadState.Ready || bridge == null) return@LaunchedEffect
-        bridge.setDestination(destination)
+        if (drawGate.destChanged(destination)) bridge.setDestination(destination)
         val r = route ?: return@LaunchedEffect
         val arrow = nextStep?.takeIf { it.maneuverType != "arrive" }
-        bridge.setRoute(r.coords, arrow?.location, arrow?.bearingAfter)
+        if (drawGate.routeChanged(r.coords, arrow?.location, arrow?.bearingAfter)) {
+            bridge.setRoute(r.coords, arrow?.location, arrow?.bearingAfter)
+        }
     }
 
     DisposableEffect(lifecycleOwner, webView) {

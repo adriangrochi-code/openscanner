@@ -72,6 +72,13 @@ class MapBridge(private val webView: WebView) {
     fun setCar(lat: Double, lon: Double, bearingDeg: Double, visible: Boolean) =
         run("setCar(${n(lat)},${n(lon)},${n(bearingDeg)},$visible)")
 
+    /**
+     * Punto de ubicación («¿dónde estoy?») en vez del auto con el usuario quieto: círculo de
+     * precisión de `accM` metros y cono hacia `headingDeg` (null sin cono). `visible` false lo quita.
+     */
+    fun setPuck(lat: Double, lon: Double, accM: Double, headingDeg: Double?, visible: Boolean) =
+        run("setPuck(${n(lat)},${n(lon)},${n(accM)},${headingDeg?.let { n(it) } ?: "null"},$visible)")
+
     /** Velocidad de la burbuja junto al auto, en km/h; null muestra «—». */
     fun setSpeed(kmh: Int?) = run("setSpeed(${kmh ?: "null"})")
 
