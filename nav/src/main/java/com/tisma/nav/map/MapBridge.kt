@@ -12,7 +12,7 @@ import java.util.Locale
 /**
  * Puente tipado Kotlin ↔ map.js. Hacia JS llama a las funciones globales `init`, `setCamera` y
  * `applySettings`; desde JS recibe `NavBridge.post(evento, detalle)` en [events]
- * ("ready", "loaded", "error", "fps", "camera", "userdrag"; ver la cabecera de map.js).
+ * ("ready", "loaded", "error", "fps", "camera", "userdrag", "longpress"; ver la cabecera de map.js).
  */
 class MapBridge(private val webView: WebView) {
     private val _events = MutableSharedFlow<Pair<String, String>>(
@@ -45,6 +45,23 @@ class MapBridge(private val webView: WebView) {
         run("setCamera(${n(lat)},${n(lon)},${n(bearing)},${n(pitch)},${n(zoom)},$durationMs)")
 
     fun applySettings(s: MapSettings) = run("applySettings(${MapStyle.settingsJson(s)})")
+
+    /**
+     * Dibuja la ruta (brillo violeta y núcleo, bajo los textos) y la flecha de la próxima maniobra en
+     * `nextManeuver`, orientada a `bearingDeg` (grados desde el norte). Sin maniobra, sin flecha.
+     */
+    fun setRoute(coords: List<LatLon>, nextManeuver: LatLon?, bearingDeg: Double?) {
+        val line = coords.joinToString(",", "[", "]") { "[${n(it.lon)},${n(it.lat)}]" }
+        val arrow = nextManeuver?.let { "[${n(it.lon)},${n(it.lat)}]" } ?: "null"
+        run("setRoute($line,$arrow,${bearingDeg?.let { n(it) } ?: "0"})")
+    }
+
+    /** Borra la ruta, la flecha y el pin del destino. */
+    fun clearRoute() = run("clearRoute()")
+
+    /** Pin violeta del destino; null lo quita. */
+    fun setDestination(p: LatLon?) =
+        run(if (p == null) "setDestination(null)" else "setDestination([${n(p.lon)},${n(p.lat)}])")
 
     // Diagnóstico (temporal): el informe vuelve por el evento "diag".
     fun requestDiag() = run("diagReport()")

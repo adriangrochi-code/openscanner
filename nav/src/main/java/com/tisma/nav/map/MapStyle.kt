@@ -6,6 +6,8 @@ data class MapSettings(
     val maxPitch: Double = 70.0,
     val buildings3d: Boolean = true,
     val showFps: Boolean = true,
+    /** Tope de píxeles del lienzo por píxel CSS (map.js usa el menor entre este y el del teléfono). */
+    val pixelRatio: Double = 2.0,
 )
 
 /** URLs de assets/config/sources.json. El relieve es terrarium de 256 px hasta el zoom 14 (MapLibre exige que el zoom máximo del relieve del terreno no pase del de la fuente). */
@@ -15,6 +17,8 @@ data class Sources(
     val terrainEncoding: String = "terrarium",
     val terrainTileSize: Int = 256,
     val terrainMaxZoom: Int = 14,
+    /** Base del servicio de rutas OSRM (termina en "/"); vacía si no hay ruteo. */
+    val routingUrl: String = "",
 )
 
 /** Punto geográfico en grados. */
@@ -43,7 +47,7 @@ object MapStyle {
         "{\"exaggeration\":${num(settings.exaggeration)}," + settingsFields(settings) + "}"
 
     private fun settingsFields(s: MapSettings): String =
-        "\"maxPitch\":${num(s.maxPitch)},\"buildings3d\":${s.buildings3d},\"showFps\":${s.showFps}"
+        "\"maxPitch\":${num(s.maxPitch)},\"buildings3d\":${s.buildings3d},\"showFps\":${s.showFps},\"pixelRatio\":${num(s.pixelRatio)}"
 
     /** Número JSON: los enteros sin ".0" (70 y no 70.0). */
     internal fun num(d: Double): String {

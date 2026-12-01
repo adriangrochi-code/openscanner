@@ -45,7 +45,7 @@ class FpsStats(private val windowS: Int = 30) {
 
 /** Calidad del mapa: cada nivel es un juego de [MapSettings] que se aplica sin recargar. */
 enum class Quality(val settings: MapSettings) {
-    ALTA(MapSettings()),
-    MEDIA(MapSettings(exaggeration = 1.2, maxPitch = 60.0)),
-    BAJA(MapSettings(exaggeration = 1.0, maxPitch = 50.0, buildings3d = false)),
+    ALTA(MapSettings(pixelRatio = 2.0)),
+    MEDIA(MapSettings(exaggeration = 1.2, maxPitch = 60.0, pixelRatio = 1.6)),
+    BAJA(MapSettings(exaggeration = 1.0, maxPitch = 50.0, buildings3d = false, pixelRatio = 1.25)),
 }

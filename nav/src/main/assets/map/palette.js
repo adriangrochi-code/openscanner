@@ -12,13 +12,19 @@ var PALETTE = {
   roadMain: '#4A4A52',
   roadMotorway: '#55555E',
   casing: '#1E1E22',
-  building: '#34343B',
+  building: '#3E3E46',
   label: '#E8E8EC',
   halo: '#1E1E22',
   bridgeEdge: '#9C9CA6',
   tunnel: '#66666F',
   boundary: '#55555E',
+  roadArea: '#3A3A40',
+  rail: '#55555E',
 };
+
+// Sólo estas clases de landuse/landcover se pintan de verde-grafito (park); el resto (barrios,
+// hospitales, escuelas, arena, hielo, humedales...) queda del color del fondo: sin manchas claras.
+var GREEN_CLASSES = ['park', 'forest', 'wood', 'grass'];
 
 var MAIN_CLASSES = ['trunk', 'primary', 'secondary', 'tertiary'];
 
@@ -39,6 +45,8 @@ function roadColor(layer) {
 // Color de una capa de línea por prefijo de id; null si no es de las conocidas.
 function lineColor(layer) {
   var id = layer.id;
+  if (isRail(layer)) return PALETTE.rail;
+  if (id === 'park_outline') return PALETTE.roadArea;
   var casing = id.indexOf('casing') >= 0;
   if (id.indexOf('bridge') === 0) return casing ? PALETTE.bridgeEdge : roadColor(layer);
   if (id.indexOf('tunnel') === 0) return casing ? PALETTE.casing : PALETTE.tunnel;
@@ -46,6 +54,21 @@ function lineColor(layer) {
   if (id.indexOf('waterway') === 0) return PALETTE.water;
   if (id.indexOf('boundary') === 0) return PALETTE.boundary;
   return null;
+}
+
+// Vías de tren (road_/bridge_/tunnel_ major_rail y transit_rail, con sus durmientes "hatching").
+function isRail(layer) {
+  return /_rail/.test(layer.id);
+}
+
+// Vías finas: la línea a 0.4–1.5 px y los durmientes cortos y translúcidos.
+function thinRail(map, layer) {
+  if (layer.id.indexOf('hatching') >= 0) {
+    map.setPaintProperty(layer.id, 'line-opacity', 0.5);
+    map.setPaintProperty(layer.id, 'line-width', ['interpolate', ['linear'], ['zoom'], 14.5, 0, 15, 2, 20, 4]);
+  } else {
+    map.setPaintProperty(layer.id, 'line-width', ['interpolate', ['linear'], ['zoom'], 14, 0.4, 20, 1.5]);
+  }
 }
 
 function applyPalette(map) {
@@ -59,14 +82,23 @@ function applyPalette(map) {
         if (sl === 'water') {
           set('fill-color', PALETTE.water);
           set('fill-outline-color', PALETTE.waterEdge);
-        } else if (sl === 'landcover' || sl === 'landuse' || sl === 'park') {
+        } else if (sl === 'park') {
           set('fill-color', PALETTE.park);
+        } else if (sl === 'landcover' || sl === 'landuse') {
+          set('fill-color', ['match', ['get', 'class'], GREEN_CLASSES, PALETTE.park, PALETTE.ground]);
         } else if (sl === 'building') {
           set('fill-color', PALETTE.building);
+          set('fill-outline-color', PALETTE.building);
+        } else if (l.id.indexOf('road_area') === 0 || l.id === 'aeroway_fill' || sl === 'aeroway') {
+          // road_area_pattern trae un patrón claro: se quita para que valga el color.
+          if (l.paint && l.paint['fill-pattern'] !== undefined) set('fill-pattern', undefined);
+          set('fill-color', PALETTE.roadArea);
+          set('fill-outline-color', PALETTE.roadArea);
         }
       } else if (l.type === 'line') {
         var c = lineColor(l);
         if (c) set('line-color', c);
+        if (isRail(l)) thinRail(map, l);
       } else if (l.type === 'fill-extrusion') {
         set('fill-extrusion-color', PALETTE.building);
         set('fill-extrusion-vertical-gradient', true);

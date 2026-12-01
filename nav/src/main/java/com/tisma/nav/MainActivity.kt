@@ -98,6 +98,14 @@ import com.tisma.nav.ui.PrefsStore
 import com.tisma.nav.ui.FpsResultStore
 import com.tisma.nav.ui.QualitySheet
 import com.tisma.nav.perf.FpsMeter
+import com.tisma.nav.route.Instructions
+import com.tisma.nav.route.Progress
+import com.tisma.nav.route.Reroute
+import com.tisma.nav.route.Route
+import com.tisma.nav.route.RouteClient
+import com.tisma.nav.route.RouteProgress
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.onSubscription
 import kotlin.math.roundToInt
@@ -117,6 +125,9 @@ private const val LOAD_WATCHDOG_MS = 30_000L
 
 /** Tiempo que se ve el aviso «Mapa reiniciado (n)». */
 private const val RESTART_NOTICE_MS = 3000L
+
+/** Aviso cuando falla el pedido de ruta (el mapa sigue como estaba). */
+private const val ROUTE_ERROR = "No se pudo calcular la ruta"
 
 /** Cámara inicial: lat, lon, rumbo, inclinación, zoom (Montevideo). Sólo aquí: map.js la recibe en init. */
 private val DEFAULT_CAMERA = doubleArrayOf(-34.9058, -56.1913, 0.0, 60.0, 14.0)
@@ -241,6 +252,43 @@ private fun MapScreen() {
         view.keepScreenOn = mode == CameraMode.FOLLOW
         onDispose { view.keepScreenOn = false }
     }
+    // Ruta: destino elegido con un toque largo, ruta de OSRM y avance sobre ella.
+    val scope = rememberCoroutineScope()
+    val routeClient = remember { RouteClient(sources.routingUrl, UserAgent.of(BuildConfig.CONTACT_EMAIL)) }
+    var destination by remember { mutableStateOf<LatLon?>(null) }
+    var route by remember { mutableStateOf<Route?>(null) }
+    var progress by remember { mutableStateOf<Progress?>(null) }
+    var routeBusy by remember { mutableStateOf(false) }
+    var routeError by remember { mutableStateOf<String?>(null) }
+    var lastPos by remember { mutableStateOf<LatLon?>(null) }
+    // El GPS se recoge en un LaunchedEffect largo: lee siempre los de la ruta actual.
+    val routeProgress by rememberUpdatedState(remember(route) { route?.let { RouteProgress(it) } })
+    val reroute by rememberUpdatedState(remember(route) { Reroute() })
+    // Pide la ruta fuera del hilo principal (RouteClient usa Dispatchers.IO). Un pedido a la vez;
+    // si falla queda el aviso y el mapa sigue igual (la ruta anterior, si había, no se borra).
+    fun requestRoute(from: LatLon, to: LatLon) {
+        if (routeBusy) return
+        routeBusy = true
+        routeError = null
+        scope.launch {
+            routeClient.route(from, to)
+                .onSuccess { r ->
+                    if (destination == to) {
+                        route = r
+                        progress = RouteProgress(r).at(lastPos ?: from)
+                    }
+                }
+                .onFailure { if (destination == to) routeError = ROUTE_ERROR }
+            routeBusy = false
+        }
+    }
+    fun cancelRoute() {
+        destination = null
+        route = null
+        progress = null
+        routeError = null
+        bridge?.clearRoute()
+    }
     // Un fijo viejo no debe dejar una velocidad que ya no es cierta: tras 3 s sin fijos se borra.
     var lastFixAt by remember { mutableStateOf(0L) }
     LaunchedEffect(lastFixAt) {
@@ -260,6 +308,21 @@ private fun MapScreen() {
                         speedKmh = ev.fix.speedMps?.let { (it * 3.6).roundToInt() }
                         lastFixAt = SystemClock.elapsedRealtime()
                         if (mapReady) follow.onFix(ev.fix)?.let { bridge?.setCamera(it.lat, it.lon, it.bearing, it.pitch, it.zoom, 1000) }
+                        if ((ev.fix.accM ?: 0.0) <= 30.0) {
+                            val pos = LatLon(ev.fix.lat, ev.fix.lon)
+                            lastPos = pos
+                            val dest = destination
+                            val r = route
+                            when {
+                                dest == null -> Unit
+                                // Destino elegido antes de tener ubicación: se pide con el primer fijo.
+                                r == null -> if (routeError == null) requestRoute(pos, dest)
+                                else -> {
+                                    progress = routeProgress?.at(pos)
+                                    if (reroute.onFix(ev.fix.tNs, pos, r)) requestRoute(pos, dest)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -283,6 +346,16 @@ private fun MapScreen() {
                     follow.mode = CameraMode.FREE
                     mode = CameraMode.FREE
                 }
+                // Toque largo en el mapa: nuevo destino y ruta desde la posición actual.
+                "longpress" -> parseLatLon(detail)?.let { dest ->
+                    destination = dest
+                    route = null
+                    progress = null
+                    routeError = null
+                    bridge.clearRoute()
+                    bridge.setDestination(dest)
+                    lastPos?.let { requestRoute(it, dest) }
+                }
                 "diag" -> diagJs = detail
                 "fps" -> detail.toDoubleOrNull()?.let {
                     fpsMeter.add(it)?.let { r ->
@@ -294,6 +367,17 @@ private fun MapScreen() {
                 else -> state = mapLoadStateOf(event, detail)
             }
         }
+    }
+
+    // Ruta y flecha en el mapa: al llegar una ruta, al cambiar la próxima maniobra y cada vez que el
+    // mapa (re)carga (un WebView nuevo empieza sin ruta).
+    val nextStep = progress?.let { p -> route?.steps?.getOrNull(p.stepIndex) }
+    LaunchedEffect(route, nextStep, destination, state, bridge) {
+        if (state != MapLoadState.Ready || bridge == null) return@LaunchedEffect
+        bridge.setDestination(destination)
+        val r = route ?: return@LaunchedEffect
+        val arrow = nextStep?.takeIf { it.maneuverType != "arrive" }
+        bridge.setRoute(r.coords, arrow?.location, arrow?.bearingAfter)
     }
 
     DisposableEffect(lifecycleOwner, webView) {
@@ -334,6 +418,25 @@ private fun MapScreen() {
                         webView?.reload()
                     }
                 },
+            )
+        }
+
+        if (destination != null) {
+            RouteCard(
+                text = when {
+                    route != null && nextStep != null -> Instructions.text(nextStep)
+                    routeError != null -> routeError!!
+                    routeBusy || route != null -> "Calculando ruta…"
+                    !hasLocation -> "Activá la ubicación para calcular la ruta"
+                    else -> "Esperando tu ubicación…"
+                },
+                distance = if (route != null && nextStep != null) progress?.let { Instructions.distance(it.distanceM) } else null,
+                warn = routeError != null,
+                onCancel = { cancelRoute() },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = 12.dp, end = 12.dp, top = 44.dp),
             )
         }
 
@@ -499,6 +602,40 @@ private fun MapScreen() {
     }
 }
 
+/** Tarjeta de la próxima indicación (o del estado del pedido) con «✕» para borrar la ruta. */
+@Composable
+private fun RouteCard(text: String, distance: String?, warn: Boolean, onCancel: () -> Unit, modifier: Modifier) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(NavColors.Panel, RoundedCornerShape(14.dp))
+            .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            if (distance != null) {
+                Text(distance, color = NavColors.PurpleText, fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = 30.sp)
+            }
+            Text(
+                text,
+                color = if (warn) NavColors.Warn else NavColors.Text,
+                fontFamily = BarlowCondensed,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 22.sp,
+                maxLines = 2,
+            )
+        }
+        Text(
+            "✕",
+            color = NavColors.TextDim,
+            fontSize = 22.sp,
+            modifier = Modifier
+                .clickable(onClick = onCancel)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+}
+
 /** Error del mapa: el texto depende del motivo ([errorTextOf]) y el motivo crudo va en chico. */
 @Composable
 private fun MapErrorNotice(reason: String, modifier: Modifier, onRetry: () -> Unit) {
@@ -552,6 +689,13 @@ private fun openAppSettings(context: Context) {
         context.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
     }
+}
+
+/** "lat,lon" del toque largo de map.js; null si no son 2 números válidos. */
+private fun parseLatLon(detail: String): LatLon? {
+    val parts = detail.split(',').mapNotNull { it.trim().toDoubleOrNull() }
+    if (parts.size != 2 || !parts.all { it.isFinite() }) return null
+    return if (parts[0] in -90.0..90.0 && parts[1] in -180.0..180.0) LatLon(parts[0], parts[1]) else null
 }
 
 /** "lat,lon,bearing,pitch,zoom" de map.js; null si no son 5 números. */

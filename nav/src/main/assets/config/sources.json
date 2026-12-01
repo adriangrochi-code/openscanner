@@ -5,5 +5,6 @@
     "encoding": "terrarium",
     "tileSize": 256,
     "maxzoom": 14
-  }
+  },
+  "routing": "https://routing.openstreetmap.de/routed-car/route/v1/driving/"
 }

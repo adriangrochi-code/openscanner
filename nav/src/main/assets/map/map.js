@@ -8,6 +8,8 @@
 //   "fps"     cuadros por segundo de 1 s de mapa en movimiento (nunca con el mapa quieto)
 //   "camera"  "lat,lon,bearing,pitch,zoom" al terminar cada movimiento
 //   "userdrag" el usuario arrastró o giró el mapa con el dedo (no un movimiento del programa)
+//   "longpress" "lat,lon" donde el usuario mantuvo apretado el mapa (elige el destino)
+// Kotlin también llama a setRoute(coords, flecha, rumbo), clearRoute() y setDestination(punto).
 'use strict';
 
 var map = null;
@@ -17,6 +19,10 @@ var settings = null;
 var fpsOn = false;
 var moving = false;
 var LOAD_TIMEOUT_MS = 25000;
+// Ruta, flecha y destino pedidos por Kotlin; se dibujan al cargar si llegan antes.
+var routeData = { coords: null, arrow: null, bearing: 0, dest: null };
+var LONG_PRESS_MS = 600;
+var lastLongPress = 0;
 
 function post(event, detail) {
   if (window.NavBridge) window.NavBridge.post(event, String(detail === undefined ? '' : detail));
@@ -44,6 +50,8 @@ function init(cfg) {
       zoom: 14,
       pitch: 60,
       maxPitch: cfg.maxPitch,
+      // Tope de densidad según la calidad: a dpr 3.25 el lienzo era 1199x2652 y ALTA iba a 21 fps.
+      pixelRatio: pixelRatioFor(cfg.pixelRatio),
       // La atribución la dibuja la app (siempre visible), no MapLibre.
       attributionControl: false,
     });
@@ -74,6 +82,7 @@ function init(cfg) {
     addTerrain(settings.terrain);
     addBridgesAndTunnels();
     setBuildings(settings.buildings3d);
+    addRouteLayers();
     // Si llega tarde (tras "timeout"), igual se avisa: la pantalla vuelve al mapa.
     loaded = true;
     map.resize();
@@ -83,6 +92,7 @@ function init(cfg) {
   ['dragstart', 'rotatestart', 'pitchstart'].forEach(function (name) {
     map.on(name, function (e) { if (e.originalEvent) post('userdrag', name); });
   });
+  installLongPress();
   map.on('moveend', function () {
     moving = false;
     var c = map.getCenter();
@@ -230,11 +240,159 @@ function applySettings(s) {
   if (settings.terrain) settings.terrain.exaggeration = s.exaggeration;
   if (!map) return;
   map.setMaxPitch(s.maxPitch);
+  if (s.pixelRatio) map.setPixelRatio(pixelRatioFor(s.pixelRatio));
   if (loaded) {
     map.setTerrain({ source: 'nav-relieve', exaggeration: s.exaggeration });
     setBuildings(s.buildings3d);
   }
   setFps(s.showFps);
+}
+
+// Densidad del lienzo: la del teléfono, pero nunca más que el tope de la calidad.
+function pixelRatioFor(cap) {
+  var dpr = window.devicePixelRatio || 1;
+  return cap > 0 ? Math.min(dpr, cap) : dpr;
+}
+
+// ---- Destino y ruta -------------------------------------------------------------------------
+
+// Mantener apretado el mapa elige el destino. MapLibre emite "contextmenu" (en el teléfono, con el
+// toque largo); por si el WebView no lo manda, también se mide el toque de un dedo quieto 600 ms.
+// Los dos caminos no avisan dos veces el mismo toque.
+function installLongPress() {
+  var emit = function (lngLat) {
+    var now = Date.now();
+    if (now - lastLongPress < 1000) return;
+    lastLongPress = now;
+    post('longpress', lngLat.lat + ',' + lngLat.lng);
+  };
+  map.on('contextmenu', function (e) { emit(e.lngLat); });
+  var timer = null;
+  var start = null;
+  var cancel = function () { if (timer) clearTimeout(timer); timer = null; };
+  map.on('touchstart', function (e) {
+    cancel();
+    if (!e.originalEvent || e.originalEvent.touches.length !== 1) return;
+    start = e.point;
+    var lngLat = e.lngLat;
+    timer = setTimeout(function () { timer = null; emit(lngLat); }, LONG_PRESS_MS);
+  });
+  map.on('touchmove', function (e) {
+    if (timer && start && (Math.abs(e.point.x - start.x) > 10 || Math.abs(e.point.y - start.y) > 10)) cancel();
+  });
+  map.on('touchend', cancel);
+  map.on('touchcancel', cancel);
+}
+
+var ROUTE_CORE = '#8B2FE0';
+var ROUTE_GLOW = '#B36BFF';
+var EMPTY = { type: 'FeatureCollection', features: [] };
+
+// Dos capas bajo los textos: el brillo (ancho, difuso, translúcido) y encima el núcleo. La flecha y
+// el pin van arriba de todo para que se lean sobre calles y edificios.
+function addRouteLayers() {
+  var before = firstSymbolLayer();
+  map.addSource('nav-ruta', { type: 'geojson', data: EMPTY });
+  map.addSource('nav-flecha', { type: 'geojson', data: EMPTY });
+  map.addSource('nav-destino', { type: 'geojson', data: EMPTY });
+  map.addLayer({
+    id: 'nav-ruta-brillo', type: 'line', source: 'nav-ruta',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': ROUTE_GLOW, 'line-opacity': 0.35, 'line-blur': 6,
+      'line-width': ['interpolate', ['linear'], ['zoom'], 12, 18, 18, 26],
+    },
+  }, before);
+  map.addLayer({
+    id: 'nav-ruta-nucleo', type: 'line', source: 'nav-ruta',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': ROUTE_CORE,
+      'line-width': ['interpolate', ['linear'], ['zoom'], 12, 6, 18, 10],
+    },
+  }, before);
+  map.addImage('nav-flecha', arrowImage(), { pixelRatio: 2 });
+  map.addImage('nav-pin', pinImage(), { pixelRatio: 2 });
+  map.addLayer({
+    id: 'nav-flecha', type: 'symbol', source: 'nav-flecha',
+    layout: {
+      'icon-image': 'nav-flecha', 'icon-rotate': ['get', 'bearing'],
+      'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map',
+      'icon-allow-overlap': true, 'icon-ignore-placement': true,
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.6, 18, 1.2],
+    },
+  });
+  map.addLayer({
+    id: 'nav-destino', type: 'symbol', source: 'nav-destino',
+    layout: {
+      'icon-image': 'nav-pin', 'icon-anchor': 'bottom',
+      'icon-allow-overlap': true, 'icon-ignore-placement': true,
+    },
+  });
+  drawRoute();
+}
+
+// Flecha blanca con borde violeta, apuntando hacia arriba (rumbo 0 = norte).
+function arrowImage() {
+  var size = 96;
+  var c = document.createElement('canvas');
+  c.width = size; c.height = size;
+  var g = c.getContext('2d');
+  g.beginPath();
+  g.moveTo(48, 8); g.lineTo(84, 50); g.lineTo(60, 50); g.lineTo(60, 88);
+  g.lineTo(36, 88); g.lineTo(36, 50); g.lineTo(12, 50); g.closePath();
+  g.lineJoin = 'round';
+  g.lineWidth = 8; g.strokeStyle = ROUTE_CORE; g.stroke();
+  g.fillStyle = '#FFFFFF'; g.fill();
+  return g.getImageData(0, 0, size, size);
+}
+
+// Pin violeta (gota con punto blanco); su punta es el destino.
+function pinImage() {
+  var w = 64, h = 88;
+  var c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  var g = c.getContext('2d');
+  g.beginPath();
+  g.arc(32, 32, 26, Math.PI * 0.8, Math.PI * 2.2);
+  g.lineTo(32, 84);
+  g.closePath();
+  g.fillStyle = ROUTE_CORE; g.fill();
+  g.lineWidth = 4; g.strokeStyle = '#FFFFFF'; g.stroke();
+  g.beginPath(); g.arc(32, 32, 9, 0, Math.PI * 2); g.fillStyle = '#FFFFFF'; g.fill();
+  return g.getImageData(0, 0, w, h);
+}
+
+function point(lonLat, props) {
+  return { type: 'Feature', properties: props || {}, geometry: { type: 'Point', coordinates: lonLat } };
+}
+
+function drawRoute() {
+  if (!map || !map.getSource('nav-ruta')) return; // las capas se crean en "load"
+  var d = routeData;
+  map.getSource('nav-ruta').setData(d.coords && d.coords.length > 1
+    ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: d.coords } } : EMPTY);
+  map.getSource('nav-flecha').setData(d.coords && d.arrow
+    ? { type: 'FeatureCollection', features: [point(d.arrow, { bearing: d.bearing || 0 })] } : EMPTY);
+  map.getSource('nav-destino').setData(d.dest ? { type: 'FeatureCollection', features: [point(d.dest)] } : EMPTY);
+}
+
+// coords: [[lon, lat], ...]; arrow: [lon, lat] o null; bearing: grados desde el norte.
+function setRoute(coords, arrow, bearing) {
+  routeData.coords = coords;
+  routeData.arrow = arrow;
+  routeData.bearing = bearing;
+  drawRoute();
+}
+
+function clearRoute() {
+  routeData = { coords: null, arrow: null, bearing: 0, dest: null };
+  drawRoute();
+}
+
+function setDestination(lonLat) {
+  routeData.dest = lonLat;
+  drawRoute();
 }
 
 // Cuadros por segundo con requestAnimationFrame mientras showFps esté activo. Sólo cuenta con el
