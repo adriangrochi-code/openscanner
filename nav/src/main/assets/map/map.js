@@ -65,12 +65,17 @@ function init(cfg) {
   map.on('webglcontextlost', function () { post('error', 'contextlost'); });
   map.on('webglcontextrestored', function () { if (loaded) post('loaded', ''); });
   map.on('movestart', function () { moving = true; });
+  // Si el contenedor cambia de tamaño (el WebView se mide tarde, rotación), se ajusta el lienzo.
+  var fit = function () { if (map) map.resize(); };
+  window.addEventListener('resize', fit);
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.getElementById('map'));
   map.on('load', function () {
     addTerrain(settings.terrain);
     addBridgesAndTunnels();
     setBuildings(settings.buildings3d);
     // Si llega tarde (tras "timeout"), igual se avisa: la pantalla vuelve al mapa.
     loaded = true;
+    map.resize();
     post('loaded', '');
   });
   // originalEvent existe sólo si el gesto lo hizo el usuario; jumpTo/easeTo de Kotlin no lo tienen.
@@ -316,6 +321,8 @@ function diagReport() {
     L.push('isStyleLoaded: ' + map.isStyleLoaded() + ' · loaded(load): ' + loaded);
     L.push('canvas buffer: ' + cv.width + 'x' + cv.height);
     L.push('canvas client: ' + cv.clientWidth + 'x' + cv.clientHeight);
+    var ct = document.getElementById('map');
+    L.push('contenedor: ' + ct.clientWidth + 'x' + ct.clientHeight + ' · body ' + document.body.clientHeight + ' · html ' + document.documentElement.clientHeight);
     L.push('window inner: ' + window.innerWidth + 'x' + window.innerHeight + ' · dpr ' + window.devicePixelRatio);
     L.push('zoom ' + map.getZoom().toFixed(2) + ' · pitch ' + map.getPitch().toFixed(1) +
       ' · centro ' + c.lat.toFixed(5) + ',' + c.lng.toFixed(5));

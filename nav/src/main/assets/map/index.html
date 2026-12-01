@@ -7,7 +7,10 @@
   <!-- MapLibre GL JS 5.24.1 (BSD-3-Clause), empaquetado en assets/maplibre: sin CDN. -->
   <link rel="stylesheet" href="../maplibre/maplibre-gl.css">
   <style>
-    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #0B0D10; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #0B0D10; }
+    /* El mapa ocupa la ventana con posición fija: no depende de la cadena de alturas en % (en el
+       WebView del Honor el contenedor quedaba con alto 0 y MapLibre usaba su alto de reserva, 300 px). */
+    #map { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: #0B0D10; }
   </style>
 </head>
 <body>
