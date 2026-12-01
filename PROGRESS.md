@@ -17,6 +17,7 @@ Branch `scanner/next`. Newest first. Each entry says what was done, what was tes
   file waits for the owner's direct confirmation.
 
 ## 2026-12-01: Ruta 3D (`:nav` 0.2.0), immersive style with the scanner palette
+- Final review fixes (part 2): U-turns say "Pegá la vuelta en U", road-name pill and attribution no longer cover the speed box or "Centrar", "Llegaste" only within 20 m, first-route retry with backoff, RouteProgress built once per route, User-Agent from VERSION_NAME, car.js hidden-car/road-layer/zero-elevation tweaks.
 
 - New look: the UI and the map use the scanner palette (dark greys, purple accent, Barlow Condensed numbers);
   hillshaded terrain, bridges with a shadow and border, tunnels dashed under the streets.

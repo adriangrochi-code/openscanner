@@ -110,6 +110,7 @@ import com.tisma.nav.route.Reroute
 import com.tisma.nav.route.Route
 import com.tisma.nav.route.RouteClient
 import com.tisma.nav.route.RouteProgress
+import com.tisma.nav.route.RouteRetry
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -257,7 +258,7 @@ private fun MapScreen() {
     }
     // Ruta: destino elegido con un toque largo, ruta de OSRM y avance sobre ella.
     val scope = rememberCoroutineScope()
-    val routeClient = remember { RouteClient.shared(sources.routingUrl, UserAgent.of(BuildConfig.CONTACT_EMAIL)) }
+    val routeClient = remember { RouteClient.shared(sources.routingUrl, UserAgent.of(BuildConfig.CONTACT_EMAIL, BuildConfig.VERSION_NAME)) }
     var destination by remember { mutableStateOf<LatLon?>(null) }
     var route by remember { mutableStateOf<Route?>(null) }
     var progress by remember { mutableStateOf<Progress?>(null) }
@@ -265,8 +266,11 @@ private fun MapScreen() {
     var routeError by remember { mutableStateOf<String?>(null) }
     var lastPos by remember { mutableStateOf<LatLon?>(null) }
     // El GPS se recoge en un LaunchedEffect largo: lee siempre los de la ruta actual.
-    val routeProgress by rememberUpdatedState(remember(route) { route?.let { RouteProgress(it) } })
+    // Se arma una sola vez por ruta (al recibirla), no en cada fijo.
+    var routeProgress by remember { mutableStateOf<RouteProgress?>(null) }
     val reroute by rememberUpdatedState(remember(route) { Reroute() })
+    // Primer pedido fallido: se reintenta con los fijos siguientes con la misma espera que el reroute.
+    val firstRetry = remember { RouteRetry() }
     // Destino elegido mientras corría otro pedido: se pide al terminar ése.
     var pendingDest by remember { mutableStateOf<LatLon?>(null) }
     // Pide la ruta fuera del hilo principal (RouteClient usa Dispatchers.IO). Un pedido a la vez;
@@ -287,13 +291,17 @@ private fun MapScreen() {
                 routeClient.route(origin, target)
                     .onSuccess { r ->
                         rr.onSuccess()
+                        firstRetry.onSuccess()
                         if (destination == target) {
+                            val rp = RouteProgress(r)
+                            routeProgress = rp
                             route = r
-                            progress = RouteProgress(r).at(lastPos ?: origin)
+                            progress = rp.at(lastPos ?: origin)
                         }
                     }
                     .onFailure {
                         rr.onFailure()
+                        firstRetry.onFailure()
                         if (destination == target) routeError = ROUTE_ERROR
                     }
                 val next = pendingDest
@@ -309,6 +317,7 @@ private fun MapScreen() {
     fun cancelRoute() {
         destination = null
         route = null
+        routeProgress = null
         progress = null
         routeError = null
         pendingDest = null
@@ -361,7 +370,7 @@ private fun MapScreen() {
                             when {
                                 dest == null -> Unit
                                 // Destino elegido antes de tener ubicación: se pide con el primer fijo.
-                                r == null -> if (routeError == null) requestRoute(pos, dest)
+                                r == null -> if (firstRetry.onFix(ev.fix.tNs)) requestRoute(pos, dest)
                                 else -> {
                                     progress = routeProgress?.at(pos)
                                     if (reroute.onFix(ev.fix.tNs, pos, r)) requestRoute(pos, dest)
@@ -397,8 +406,10 @@ private fun MapScreen() {
                 "longpress" -> parseLatLon(detail)?.let { dest ->
                     destination = dest
                     route = null
+                    routeProgress = null
                     progress = null
                     routeError = null
+                    firstRetry.onSuccess()
                     bridge.clearRoute()
                     bridge.setDestination(dest)
                     lastPos?.let { requestRoute(it, dest, queue = true) }
@@ -486,7 +497,7 @@ private fun MapScreen() {
                 val showError = route == null && routeError != null
                 RouteCard(
                     text = when {
-                        route != null && nextStep != null -> Instructions.text(nextStep)
+                        route != null && nextStep != null -> Instructions.text(nextStep, progress?.distanceM ?: 0.0)
                         showError -> routeError!!
                         routeBusy || route != null || lastPos != null -> "Calculando ruta…"
                         !hasLocation -> "Activá la ubicación para calcular la ruta"
@@ -590,13 +601,18 @@ private fun MapScreen() {
             )
         }
 
+        // Espacio propio para la atribución (abajo, 2-3 líneas con ruta): los controles quedan encima
+        // y la píldora de la vía encima de ellos, sin pisarse en pantallas de 360 dp.
+        val routing = route != null
+        val controlsBottom = (if (routing) 84 else 48).dp
+        val speedBox = speedBoxVisible(hasLocation, bubbleShown)
         // Con el auto 3D a la vista la velocidad va en la burbuja junto al auto (car.js); si no, aquí abajo.
-        if (speedBoxVisible(hasLocation, bubbleShown)) {
+        if (speedBox) {
             Column(
                 Modifier
                     .align(Alignment.BottomStart)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(start = 16.dp, bottom = 28.dp)
+                    .padding(start = 16.dp, bottom = controlsBottom)
                     .background(Color(0xAA1E1E22), RoundedCornerShape(12.dp))
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
@@ -639,7 +655,7 @@ private fun MapScreen() {
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(end = 16.dp, bottom = 28.dp),
+                    .padding(end = 16.dp, bottom = controlsBottom),
             ) { Text(if (hasLocation) "Centrar" else locationUi.label) }
         }
 
@@ -656,7 +672,7 @@ private fun MapScreen() {
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(start = 24.dp, end = 24.dp, bottom = 92.dp)
+                    .padding(start = 24.dp, end = 24.dp, bottom = controlsBottom + (if (speedBox) 108 else 52).dp)
                     .widthIn(max = 320.dp)
                     .background(NavColors.Panel, RoundedCornerShape(20.dp))
                     .padding(horizontal = 16.dp, vertical = 6.dp),
@@ -665,7 +681,6 @@ private fun MapScreen() {
 
         // Con una ruta en pantalla, la política del servidor de rutas pide nombrarlo y ofrecer el
         // enlace para corregir el mapa (se abre en el navegador, nunca en el WebView).
-        val routing = route != null
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -822,7 +837,7 @@ private fun createMapWebView(context: Context, consoleLog: ConsoleLog, onRenderG
         settings.allowFileAccess = false
         settings.allowContentAccess = false
         // Todas las peticiones del mapa (estilo, teselas, relieve) salen con este User-Agent.
-        settings.userAgentString = UserAgent.of(BuildConfig.CONTACT_EMAIL)
+        settings.userAgentString = UserAgent.of(BuildConfig.CONTACT_EMAIL, BuildConfig.VERSION_NAME)
         setBackgroundColor(android.graphics.Color.parseColor("#26262B"))
         webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(m: ConsoleMessage): Boolean {

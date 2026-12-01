@@ -5,11 +5,14 @@ import kotlin.math.roundToInt
 
 /** Indicaciones en español rioplatense (voseo) a partir de las maniobras de OSRM. */
 object Instructions {
-    fun text(step: Step): String {
+    /** «Llegaste» sólo a esta distancia o menos del destino; antes, «Llegás». */
+    const val ARRIVED_M = 20.0
+
+    fun text(step: Step, distToStepM: Double = 0.0): String {
         val name = step.name.trim()
         val dir = direction(step.modifier)
         return when (step.maneuverType) {
-            "arrive" -> "Llegaste a destino"
+            "arrive" -> if (distToStepM <= ARRIVED_M) "Llegaste a destino" else "Llegás a destino"
             "depart" -> if (name.isEmpty()) "Salí" else "Salí por $name"
             "roundabout", "rotary" -> {
                 val exit = step.exit
@@ -24,8 +27,8 @@ object Instructions {
             "end of road" -> on(if (dir != null) "Al final de la calle, girá $dir" else "Al final de la calle, girá", name)
             "new name" -> if (name.isEmpty()) "Seguí derecho" else "Seguí por $name"
             "continue", "notification" ->
-                if (dir == null || step.modifier == "straight") follow(name) else on(turn(step.modifier), name)
-            else -> if (step.modifier == null || step.modifier == "straight") follow(name) else on(turn(step.modifier), name)
+                if (step.modifier != "uturn" && (dir == null || step.modifier == "straight")) follow(name) else on(turn(step.modifier), name)
+            else -> if (step.modifier != "uturn" && (step.modifier == null || step.modifier == "straight")) follow(name) else on(turn(step.modifier), name)
         }
     }
 
@@ -42,7 +45,7 @@ object Instructions {
     private fun on(base: String, name: String) = if (name.isEmpty()) base else "$base en $name"
 
     private fun turn(modifier: String?): String = when (modifier) {
-        "uturn" -> "Hacé un giro en U"
+        "uturn" -> "Pegá la vuelta en U"
         "sharp right" -> "Girá cerrado a la derecha"
         "sharp left" -> "Girá cerrado a la izquierda"
         "slight right" -> "Girá levemente a la derecha"

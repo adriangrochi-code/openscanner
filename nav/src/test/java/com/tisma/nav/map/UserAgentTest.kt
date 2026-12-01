@@ -6,13 +6,13 @@ import org.junit.Test
 class UserAgentTest {
     @Test
     fun `sin email no lleva contacto`() {
-        assertEquals("Ruta3D-prueba/0.1 (Android)", UserAgent.of(""))
-        assertEquals("Ruta3D-prueba/0.1 (Android)", UserAgent.of("   "))
+        assertEquals("Ruta3D-prueba/0.2.0 (Android)", UserAgent.of("", "0.2.0"))
+        assertEquals("Ruta3D-prueba/0.2.0 (Android)", UserAgent.of("   ", "0.2.0"))
     }
 
     @Test
     fun `con email lo agrega tras Android`() {
-        assertEquals("Ruta3D-prueba/0.1 (Android; a@b.c)", UserAgent.of("a@b.c"))
-        assertEquals("Ruta3D-prueba/0.1 (Android; a@b.c)", UserAgent.of(" a@b.c\n"))
+        assertEquals("Ruta3D-prueba/0.2.0 (Android; a@b.c)", UserAgent.of("a@b.c", "0.2.0"))
+        assertEquals("Ruta3D-prueba/0.2.0 (Android; a@b.c)", UserAgent.of(" a@b.c\n", "0.2.0"))
     }
 }

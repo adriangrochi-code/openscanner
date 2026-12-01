@@ -38,6 +38,7 @@ var car = {
   bubbleOn: false, // lo último que se avisó a Kotlin con "bubble"
   bubbleW: 0, // ancho de la burbuja (px CSS); 0 = medir de nuevo
   roadTimer: null,
+  roadIds: null,
 };
 
 // ---- Kotlin → JS ------------------------------------------------------------------------
@@ -63,7 +64,9 @@ function carElevation(lon, lat) {
   var map = car.map;
   if (!map || !map.getTerrain || !map.getTerrain()) return 0; // sin relieve el piso está en 0
   var v = map.queryTerrainElevation([lon, lat]);
-  if (typeof v === 'number' && isFinite(v) && v !== 0) car.elev = v;
+  // 0 vale si la tesela del relieve ya está cargada (la Rambla está casi a nivel del mar);
+  // si no, 0 es «aún no hay dato» y queda la última altura buena.
+  if (typeof v === 'number' && isFinite(v) && (v !== 0 || map.isSourceLoaded('nav-relieve'))) car.elev = v;
   return car.elev;
 }
 
@@ -105,6 +108,8 @@ function carInstall(map, enabled) {
   car.map = map;
   car.enabled = enabled !== false;
   addRoadNameLayer(map);
+  car.roadIds = null;
+  map.on('styledata', function () { car.roadIds = null; });
   carUpdateLayer();
   carRefresh();
   // El nombre de la vía no depende de three.js: también corre en BAJA.
@@ -340,8 +345,10 @@ function addRoadNameLayer(map) {
   }, firstSymbolLayer());
 }
 
+// Se calcula una vez (y de nuevo sólo si cambia el estilo), no con getStyle() cada segundo.
 function roadLayerIds(map) {
-  return map.getStyle().layers.filter(function (x) {
+  if (car.roadIds) return car.roadIds;
+  return car.roadIds = map.getStyle().layers.filter(function (x) {
     return x.id === 'nav-nombres' || x['source-layer'] === 'transportation_name' || x['source-layer'] === 'transportation';
   }).map(function (x) { return x.id; });
 }
@@ -369,6 +376,11 @@ function roadTick() {
   var map = car.map;
   if (!map || !car.to || !loaded) return;
   var name;
+  // Con el auto oculto no se consulta: la píldora se esconde.
+  if (!carShown()) {
+    if (car.lastRoad !== '') { car.lastRoad = ''; post('road', ''); }
+    return;
+  }
   try {
     name = roadNameAt(map, [car.to.lon, car.to.lat]);
   } catch (e) {
