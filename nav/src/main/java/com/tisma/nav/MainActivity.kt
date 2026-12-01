@@ -93,7 +93,9 @@ import com.tisma.nav.map.UserAgent
 import com.tisma.nav.map.errorTextOf
 import com.tisma.nav.map.loadSources
 import com.tisma.nav.map.mapLoadStateOf
+import com.tisma.nav.map.bubbleShownOf
 import com.tisma.nav.map.roadLabel
+import com.tisma.nav.map.speedBoxVisible
 import com.tisma.nav.ui.Attribution
 import com.tisma.nav.ui.BarlowCondensed
 import com.tisma.nav.ui.NavColors
@@ -315,16 +317,21 @@ private fun MapScreen() {
     // Un fijo viejo no debe dejar una velocidad que ya no es cierta: tras 3 s sin fijos se borra.
     var lastFixAt by remember { mutableStateOf(0L) }
     // Auto 3D: rumbo con el que se dibuja (el de la cámara siguiendo; si no, el del GPS en marcha),
-    // nombre de la vía bajo el auto y si car.js no pudo dibujarlo (vuelve la velocidad de abajo).
+    // nombre de la vía bajo el auto y si la burbuja de velocidad junto al auto está a la vista.
     var carBearing by remember { mutableStateOf(camera[2]) }
     var roadName by remember { mutableStateOf<String?>(null) }
-    var carFailed by remember { mutableStateOf(false) }
+    var bubbleShown by remember { mutableStateOf(false) }
+    // Sin fijos (o con el GPS apagado) el auto se oculta: no queda quieto donde ya no está.
+    fun hideCar() {
+        lastPos?.let { if (mapReady) bridge?.setCar(it.lat, it.lon, carBearing, false) }
+    }
     LaunchedEffect(speedKmh, bridge, state) {
         if (state == MapLoadState.Ready) bridge?.setSpeed(speedKmh)
     }
     LaunchedEffect(lastFixAt) {
         delay(SPEED_STALE_MS)
         speedKmh = null
+        hideCar()
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     // El GPS sólo corre con la app visible (STARTED); la navegación en segundo plano vendrá con un
@@ -334,7 +341,10 @@ private fun MapScreen() {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             LocationSource(context).events().collect { ev ->
                 when (ev) {
-                    is GpsEvent.Enabled -> gpsOff = !ev.on
+                    is GpsEvent.Enabled -> {
+                        gpsOff = !ev.on
+                        if (!ev.on) hideCar()
+                    }
                     is GpsEvent.Position -> {
                         speedKmh = ev.fix.speedMps?.let { (it * 3.6).roundToInt() }
                         lastFixAt = SystemClock.elapsedRealtime()
@@ -371,7 +381,7 @@ private fun MapScreen() {
         bridge.events.onSubscription { if (state is MapLoadState.Loading) webView.loadUrl(MAP_URL) }.collect { (event, detail) ->
             when (event) {
                 "ready" -> {
-                    carFailed = false
+                    bubbleShown = false
                     roadName = null
                     val c = camera
                     bridge.init(MapStyle.initJson(sources, prefs.mapSettings, LatLon(c[0], c[1])))
@@ -395,7 +405,8 @@ private fun MapScreen() {
                 }
                 "diag" -> diagJs = detail
                 "road" -> roadName = roadLabel(detail)
-                "carfail" -> carFailed = true
+                "bubble" -> bubbleShown = bubbleShownOf(detail)
+                "carfail" -> Unit // car.js ya ocultó la burbuja ("bubble" 0): vuelve la velocidad de abajo
                 "fps" -> detail.toDoubleOrNull()?.let {
                     fpsMeter.add(it)?.let { r ->
                         FpsResultStore.save(context, fpsMeter.quality, r)
@@ -579,8 +590,8 @@ private fun MapScreen() {
             )
         }
 
-        // Con el auto 3D la velocidad va en la burbuja junto al auto (car.js); sin él, aquí abajo.
-        if (hasLocation && (!prefs.mapSettings.car3d || carFailed)) {
+        // Con el auto 3D a la vista la velocidad va en la burbuja junto al auto (car.js); si no, aquí abajo.
+        if (speedBoxVisible(hasLocation, bubbleShown)) {
             Column(
                 Modifier
                     .align(Alignment.BottomStart)

@@ -3,7 +3,9 @@
 // map.js llama a carInstall(map, car3d) al cargar el mapa y a carSetEnabled(car3d) con cada
 // cambio de calidad. Avisa a Kotlin con post (de map.js):
 //   "road"     nombre de la vía bajo el auto ("" si no hay), cada 1 s y sólo si cambió
-//   "carfail"  no se pudo cargar o dibujar el auto 3D (Kotlin vuelve a mostrar su velocidad)
+//   "carfail"  no se pudo cargar o dibujar el auto 3D
+//   "bubble"   "1" si la burbuja de velocidad está a la vista, "0" si no (cambia sólo al cambiar):
+//              mientras no se ve, Kotlin muestra la velocidad abajo a la izquierda
 // El auto es una capa personalizada de MapLibre dibujada con three.js (assets/three, MIT), que se
 // carga sólo la primera vez que el auto tiene que verse (BAJA no lo carga nunca).
 // Este archivo va antes que map.js en index.html: sólo define funciones y usa las de map.js
@@ -32,6 +34,9 @@ var car = {
   failed: false,
   layerAdded: false,
   lastRoad: null,
+  elev: 0, // última altura buena del terreno bajo el auto (m, con exageración)
+  bubbleOn: false, // lo último que se avisó a Kotlin con "bubble"
+  bubbleW: 0, // ancho de la burbuja (px CSS); 0 = medir de nuevo
   roadTimer: null,
 };
 
@@ -40,7 +45,7 @@ var car = {
 function setCar(lat, lon, bearing, visible) {
   var now = performance.now();
   var cur = carPose(now);
-  var next = { lon: lon, lat: lat, bearing: bearing };
+  var next = { lon: lon, lat: lat, bearing: bearing, elev: carElevation(lon, lat) };
   if (!cur || distanceM(cur, next) > CAR_JUMP_M) {
     car.from = next;
   } else {
@@ -50,6 +55,16 @@ function setCar(lat, lon, bearing, visible) {
   car.t0 = now;
   car.visible = !!visible;
   carRefresh();
+}
+
+// Altura del terreno en el fijo (una vez por fijo, no por cuadro). Si la tesela del relieve
+// todavía no está (MapLibre da null o 0) se queda la última buena: el auto no se hunde de golpe.
+function carElevation(lon, lat) {
+  var map = car.map;
+  if (!map || !map.getTerrain || !map.getTerrain()) return 0; // sin relieve el piso está en 0
+  var v = map.queryTerrainElevation([lon, lat]);
+  if (typeof v === 'number' && isFinite(v) && v !== 0) car.elev = v;
+  return car.elev;
 }
 
 function carSetEnabled(on) {
@@ -78,7 +93,10 @@ function carFail(what, e) {
 
 function setSpeed(kmh) {
   var el = document.getElementById('speed-n');
-  if (el) el.textContent = kmh === null || kmh === undefined ? '—' : String(kmh);
+  var text = kmh === null || kmh === undefined ? '—' : String(kmh);
+  if (!el || el.textContent === text) return;
+  el.textContent = text;
+  car.bubbleW = 0; // otro ancho: se mide en el próximo cuadro (no en cada uno)
 }
 
 // ---- Instalación ------------------------------------------------------------------------
@@ -133,6 +151,7 @@ function carPose(now) {
     lon: a.lon + (b.lon - a.lon) * t,
     lat: a.lat + (b.lat - a.lat) * t,
     bearing: a.bearing + shortestTurn(a.bearing, b.bearing) * t,
+    elev: a.elev + (b.elev - a.elev) * t,
     t: t,
   };
 }
@@ -159,7 +178,6 @@ function buildCar(THREE) {
   var halo = new THREE.Group();
   var body = new THREE.MeshLambertMaterial({ color: CAR_COLORS.body });
   var glass = new THREE.MeshLambertMaterial({ color: CAR_COLORS.glass });
-  var dark = new THREE.MeshLambertMaterial({ color: CAR_COLORS.glass });
   var tail = new THREE.MeshBasicMaterial({ color: CAR_COLORS.tail });
 
   function box(w, l, h, x, y, z, mat) {
@@ -193,7 +211,7 @@ function buildCar(THREE) {
   // Ruedas: cilindros con el eje este-oeste (el de CylinderGeometry es y; se gira sobre z).
   var wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 12);
   [[0.82, 1.45], [-0.82, 1.45], [0.82, -1.45], [-0.82, -1.45]].forEach(function (p) {
-    var w = new THREE.Mesh(wheelGeo, dark);
+    var w = new THREE.Mesh(wheelGeo, glass);
     w.rotation.z = Math.PI / 2;
     w.position.set(p[0], p[1], 0.34);
     root.add(w);
@@ -245,9 +263,9 @@ function carLayer(THREE) {
     var pose = carShown() ? carPose(now) : null;
     if (!pose) { speedBubble(null); return; }
     var lngLat = [pose.lon, pose.lat];
-    // Con relieve, el auto va a la altura del terreno dibujado (ya multiplicada por la exageración).
-    var elev = (map.queryTerrainElevation && map.queryTerrainElevation(lngLat)) || 0;
-    var mc = maplibregl.MercatorCoordinate.fromLngLat(lngLat, elev);
+    // Con relieve, el auto va a la altura del terreno (ya multiplicada por la exageración), medida
+    // en cada fijo (carElevation) e interpolada como la posición.
+    var mc = maplibregl.MercatorCoordinate.fromLngLat(lngLat, pose.elev);
     var unitsPerM = mc.meterInMercatorCoordinateUnits();
     // Escala real (4,5 m) salvo que en pantalla quede más chico que CAR_MIN_PX.
     var mPerPx = metersPerPixel(pose.lat, map.getZoom());
@@ -261,6 +279,9 @@ function carLayer(THREE) {
     camera.projectionMatrix = proj.multiply(local);
     renderer.resetState();
     renderer.render(haloScene, camera);
+    // El auto es la capa de arriba: se borra la profundidad del mapa (relieve y edificios, que con
+    // renderingMode '3d' lo tapaban entero) y sus piezas sólo se tapan entre ellas.
+    renderer.clearDepth();
     renderer.render(scene, camera);
     // Largo del auto en pantalla (px CSS): CAR_MIN_PX o más.
     speedBubble(map.project(lngLat), CAR_LENGTH_M * k / mPerPx);
@@ -278,18 +299,28 @@ function metersPerPixel(lat, zoom) {
 
 // La burbuja va a la derecha del auto, en el mismo cuadro que se dibuja (no se atrasa al mover
 // el mapa). `pt` es el punto del auto en pantalla; `lenPx` su largo en pantalla; null la oculta.
+// Avisa a Kotlin sólo cuando la burbuja aparece o desaparece.
+function bubbleState(on) {
+  if (on === car.bubbleOn) return;
+  car.bubbleOn = on;
+  post('bubble', on ? '1' : '0');
+}
+
 function speedBubble(pt, lenPx) {
   var el = document.getElementById('speed');
   if (!el) return;
   var w = window.innerWidth, h = window.innerHeight;
   if (!pt || pt.x < 0 || pt.y < 0 || pt.x > w || pt.y > h) {
     if (!el.hidden) el.hidden = true;
+    bubbleState(false);
     return;
   }
   if (el.hidden) el.hidden = false; // antes de medir su ancho
+  bubbleState(true);
+  if (!car.bubbleW) car.bubbleW = el.offsetWidth; // se vuelve a medir cuando cambia el texto
   // A la derecha del auto y su halo (radio 3,4 m de 4,5 m de largo), centrada en su altura; sin
   // salirse por la derecha de la pantalla.
-  var x = Math.round(Math.min(pt.x + lenPx * 0.76 + 6, w - el.offsetWidth - 8));
+  var x = Math.round(Math.min(pt.x + lenPx * 0.76 + 6, w - car.bubbleW - 8));
   var y = Math.round(pt.y);
   el.style.transform = 'translate(' + x + 'px,' + y + 'px) translateY(-50%)';
 }
