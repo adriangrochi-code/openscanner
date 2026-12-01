@@ -8,7 +8,8 @@ plugins {
 
 // Email de contacto para el User-Agent (lo piden las políticas de uso de los servicios de mapas).
 // Se lee al compilar de local.properties (`nav.contactEmail`, no versionado) o de la variable de
-// entorno NAV_CONTACT_EMAIL (secreto de CI). Nunca se escribe en un archivo del repositorio.
+// entorno NAV_CONTACT_EMAIL. CI no la define (artefactos públicos): su APK sale sin email.
+// Nunca se escribe en un archivo del repositorio.
 val navContactEmail: String = run {
     val props = Properties()
     val local = rootProject.file("local.properties")

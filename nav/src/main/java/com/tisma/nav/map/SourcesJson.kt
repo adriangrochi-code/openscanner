@@ -13,6 +13,6 @@ fun loadSources(context: Context): Sources {
         terrainUrl = terrain.getString("url"),
         terrainEncoding = terrain.optString("encoding", "terrarium"),
         terrainTileSize = terrain.optInt("tileSize", 256),
-        terrainMaxZoom = terrain.optInt("maxzoom", 15),
+        terrainMaxZoom = terrain.optInt("maxzoom", 14),
     )
 }

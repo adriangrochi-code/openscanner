@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tisma.nav.map.MapSettings
+import com.tisma.nav.perf.FpsResult
 import com.tisma.nav.perf.Quality
 
 /** Ajustes elegidos por la persona: calidad del mapa y medidor de fluidez. */
@@ -46,9 +47,33 @@ object PrefsStore {
     }
 }
 
+/**
+ * Último resultado del medidor de fluidez de cada calidad, para leerlo después de manejar. Se guarda
+ * aparte de [PrefsStore]; medir otra vez una calidad pisa su resultado anterior.
+ */
+object FpsResultStore {
+    private const val FILE = "nav_fps"
+
+    fun load(context: Context): Map<Quality, FpsResult> {
+        val p = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return Quality.entries.mapNotNull { q -> FpsResult.decode(p.getString(q.name, null))?.let { q to it } }.toMap()
+    }
+
+    fun save(context: Context, quality: Quality, result: FpsResult) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putString(quality.name, result.encode())
+            .apply()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QualitySheet(prefs: UserPrefs, onChange: (UserPrefs) -> Unit, onDismiss: () -> Unit) {
+fun QualitySheet(
+    prefs: UserPrefs,
+    results: Map<Quality, FpsResult>,
+    onChange: (UserPrefs) -> Unit,
+    onDismiss: () -> Unit,
+) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = NavColors.Surface) {
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp),
@@ -72,8 +97,15 @@ fun QualitySheet(prefs: UserPrefs, onChange: (UserPrefs) -> Unit, onDismiss: () 
                 "Baja o Media si el mapa va a saltos. El cambio se aplica al instante.",
                 color = NavColors.Secondary,
                 fontSize = 13.sp,
-                modifier = Modifier.padding(bottom = 16.dp),
             )
+            // Resultados guardados: se miden con el mapa en movimiento (siguiendo al auto o
+            // moviéndolo con el dedo), por separado para cada calidad.
+            Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Fluidez medida (en movimiento)", color = NavColors.Text, fontFamily = BarlowCondensed, fontSize = 18.sp)
+                Quality.entries.forEach { q ->
+                    Text(FpsResult.format(q, results[q]), color = NavColors.Secondary, fontSize = 14.sp)
+                }
+            }
         }
     }
 }

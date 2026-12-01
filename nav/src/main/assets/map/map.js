@@ -2,8 +2,10 @@
 // este archivo avisa a Kotlin con NavBridge.post(evento, detalle):
 //   "ready"   la página y MapLibre están cargados (Kotlin responde con init)
 //   "loaded"  el mapa terminó de cargar
-//   "error"   no se pudo cargar ("style": falló el estilo; "timeout": no cargó a tiempo)
-//   "fps"     cuadros por segundo del último segundo
+//   "error"   no se pudo cargar o se perdió el mapa: "style[:mensaje]" falló el estilo;
+//             "timeout" no cargó a tiempo; "maplibre" no está la biblioteca; "webgl:mensaje" el
+//             teléfono no pudo crear el mapa; "contextlost" se perdió el contexto WebGL
+//   "fps"     cuadros por segundo de 1 s de mapa en movimiento (nunca con el mapa quieto)
 //   "camera"  "lat,lon,bearing,pitch,zoom" al terminar cada movimiento
 //   "userdrag" el usuario arrastró o giró el mapa con el dedo (no un movimiento del programa)
 'use strict';
@@ -13,6 +15,7 @@ var loaded = false;
 var failed = false;
 var settings = null;
 var fpsOn = false;
+var moving = false;
 var LOAD_TIMEOUT_MS = 25000;
 
 function post(event, detail) {
@@ -27,21 +30,40 @@ function fail(reason) {
 
 function init(cfg) {
   settings = cfg;
-  map = new maplibregl.Map({
-    container: 'map',
-    style: cfg.styleUrl,
-    center: cfg.center, // [lon, lat]: la cámara inicial la decide Kotlin.
-    zoom: 14,
-    pitch: 60,
-    maxPitch: cfg.maxPitch,
-    // La atribución la dibuja la app (siempre visible), no MapLibre.
-    attributionControl: false,
-  });
+  // El plazo va primero: pase lo que pase después, la pantalla nunca queda cargando para siempre.
+  setTimeout(function () { fail('timeout'); }, LOAD_TIMEOUT_MS);
+  if (typeof maplibregl === 'undefined') {
+    fail('maplibre');
+    return;
+  }
+  try {
+    map = new maplibregl.Map({
+      container: 'map',
+      style: cfg.styleUrl,
+      center: cfg.center, // [lon, lat]: la cámara inicial la decide Kotlin.
+      zoom: 14,
+      pitch: 60,
+      maxPitch: cfg.maxPitch,
+      // La atribución la dibuja la app (siempre visible), no MapLibre.
+      attributionControl: false,
+    });
+  } catch (e) {
+    // Sin WebGL (o sin memoria para el contexto) MapLibre lanza al crear el mapa.
+    map = null;
+    fail('webgl:' + ((e && e.message) || e));
+    return;
+  }
   map.on('error', function (e) {
     // Sin sourceId es el estilo: sin él no hay mapa. Una tesela que falla no tumba el mapa.
-    if (!e.sourceId) fail('style');
-    else console.warn('tesela', e.sourceId, e.error && e.error.message);
+    var msg = e.error && e.error.message;
+    if (!e.sourceId) fail(msg ? 'style:' + msg : 'style');
+    else console.warn('tesela', e.sourceId, msg);
   });
+  // El contexto WebGL se puede perder (memoria, otra app); MapLibre lo recupera solo. Se avisa para
+  // que se vea, y al recuperarse se vuelve a avisar "loaded" para quitar el error.
+  map.on('webglcontextlost', function () { post('error', 'contextlost'); });
+  map.on('webglcontextrestored', function () { if (loaded) post('loaded', ''); });
+  map.on('movestart', function () { moving = true; });
   map.on('load', function () {
     addTerrain(settings.terrain);
     addBridgesAndTunnels();
@@ -55,10 +77,10 @@ function init(cfg) {
     map.on(name, function (e) { if (e.originalEvent) post('userdrag', name); });
   });
   map.on('moveend', function () {
+    moving = false;
     var c = map.getCenter();
     post('camera', [c.lat, c.lng, map.getBearing(), map.getPitch(), map.getZoom()].join(','));
   });
-  setTimeout(function () { fail('timeout'); }, LOAD_TIMEOUT_MS);
   setFps(cfg.showFps);
 }
 
@@ -208,20 +230,31 @@ function applySettings(s) {
   setFps(s.showFps);
 }
 
-// Cuadros por segundo con requestAnimationFrame, informados cada 1 s mientras showFps esté activo.
+// Cuadros por segundo con requestAnimationFrame mientras showFps esté activo. Sólo cuenta con el
+// mapa cargado y en movimiento (movestart→moveend): quieto no dibuja y daría números sin sentido.
+// Se informa cada 1 s acumulado de movimiento.
 function setFps(on) {
   if (on === fpsOn) return;
   fpsOn = on;
   if (!on) return;
   var frames = 0;
-  var start = performance.now();
+  var elapsed = 0;
+  var last = null; // instante del cuadro anterior en movimiento; null si el anterior no lo era
   function tick(now) {
     if (!fpsOn) return;
-    frames++;
-    if (now - start >= 1000) {
-      post('fps', (frames * 1000 / (now - start)).toFixed(1));
-      frames = 0;
-      start = now;
+    if (loaded && moving) {
+      if (last !== null) {
+        frames++;
+        elapsed += now - last;
+      }
+      last = now;
+      if (elapsed >= 1000) {
+        post('fps', (frames * 1000 / elapsed).toFixed(1));
+        frames = 0;
+        elapsed = 0;
+      }
+    } else {
+      last = null;
     }
     requestAnimationFrame(tick);
   }

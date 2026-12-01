@@ -27,9 +27,8 @@ jobs:
           java-version: "17"
 
       - name: Compilar y pruebas de unidad
-        env:
-          # Email de contacto del User-Agent de :nav (secreto: nunca en archivos del repositorio).
-          NAV_CONTACT_EMAIL: ${{ secrets.NAV_CONTACT_EMAIL }}
+        # Sin email de contacto: el repositorio y sus artefactos son públicos. El APK de :nav de CI sale
+        # con el User-Agent sin email; sólo las compilaciones locales (local.properties) lo llevan.
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon :ins:test :app:assembleDebug :app:testDebugUnitTest :kart:assembleDebug :kart:testDebugUnitTest :nav:testDebugUnitTest :nav:assembleDebug

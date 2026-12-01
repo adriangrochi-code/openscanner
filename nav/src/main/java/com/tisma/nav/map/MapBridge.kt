@@ -12,7 +12,7 @@ import java.util.Locale
 /**
  * Puente tipado Kotlin ↔ map.js. Hacia JS llama a las funciones globales `init`, `setCamera` y
  * `applySettings`; desde JS recibe `NavBridge.post(evento, detalle)` en [events]
- * ("ready", "loaded", "error", "fps", "camera").
+ * ("ready", "loaded", "error", "fps", "camera", "userdrag"; ver la cabecera de map.js).
  */
 class MapBridge(private val webView: WebView) {
     private val _events = MutableSharedFlow<Pair<String, String>>(

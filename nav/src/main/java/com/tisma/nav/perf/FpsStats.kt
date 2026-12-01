@@ -18,6 +18,9 @@ class FpsStats(private val windowS: Int = 30) {
         while (samples.size > windowS) samples.removeFirst()
     }
 
+    /** Borra todas las muestras. */
+    fun clear() = samples.clear()
+
     /** Mediana. 0 sin muestras. */
     val p50: Double get() = percentile(0.5)
 

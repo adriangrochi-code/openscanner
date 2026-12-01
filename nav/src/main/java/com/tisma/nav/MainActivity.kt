@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,16 +73,18 @@ import com.tisma.nav.map.LatLon
 import com.tisma.nav.map.MapBridge
 import com.tisma.nav.map.MapLoadState
 import com.tisma.nav.map.MapStyle
+import com.tisma.nav.map.RenderDeaths
 import com.tisma.nav.map.UserAgent
+import com.tisma.nav.map.errorTextOf
 import com.tisma.nav.map.loadSources
 import com.tisma.nav.map.mapLoadStateOf
 import com.tisma.nav.ui.BarlowCondensed
 import com.tisma.nav.ui.NavColors
 import com.tisma.nav.ui.NavTheme
 import com.tisma.nav.ui.PrefsStore
+import com.tisma.nav.ui.FpsResultStore
 import com.tisma.nav.ui.QualitySheet
-import com.tisma.nav.ui.UserPrefs
-import com.tisma.nav.perf.FpsStats
+import com.tisma.nav.perf.FpsMeter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.onSubscription
 import kotlin.math.roundToInt
@@ -95,6 +98,12 @@ private const val MAP_URL = "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/assets
 
 /** Sin fijos en este tiempo, la velocidad en pantalla pasa a «—». */
 private const val SPEED_STALE_MS = 3000L
+
+/** Si el mapa sigue cargando tras este tiempo (map.js nunca avisó), se muestra el error "timeout". */
+private const val LOAD_WATCHDOG_MS = 30_000L
+
+/** Tiempo que se ve el aviso «Mapa reiniciado (n)». */
+private const val RESTART_NOTICE_MS = 3000L
 
 /** Cámara inicial: lat, lon, rumbo, inclinación, zoom (Montevideo). Sólo aquí: map.js la recibe en init. */
 private val DEFAULT_CAMERA = doubleArrayOf(-34.9058, -56.1913, 0.0, 60.0, 14.0)
@@ -112,15 +121,42 @@ private fun MapScreen() {
     val context = LocalContext.current
     var state by remember { mutableStateOf<MapLoadState>(MapLoadState.Loading) }
     // Si el proceso de render del WebView muere, se crea otro WebView (nueva generación); la cámara
-    // guardada vuelve con el "ready" de la página nueva.
+    // guardada vuelve con el "ready" de la página nueva. Tras 3 reconstrucciones en la sesión se para:
+    // el WebView nuevo se crea pero no carga la página, y se muestra el error "render".
     var generation by remember { mutableIntStateOf(0) }
-    val webView = remember(generation) {
-        createMapWebView(context, onRenderGone = {
-            state = MapLoadState.Loading
-            generation++
-        })
+    val renderDeaths = remember { RenderDeaths() }
+    var restartNotice by remember { mutableStateOf<Int?>(null) }
+    // null si el teléfono no pudo crear el WebView (falta o se está actualizando el de sistema).
+    val webView: WebView? = remember(generation) {
+        try {
+            createMapWebView(context, onRenderGone = {
+                if (renderDeaths.onGone()) {
+                    state = MapLoadState.Loading
+                    restartNotice = renderDeaths.rebuilds
+                } else {
+                    state = MapLoadState.Error("render")
+                }
+                generation++
+            })
+        } catch (e: Exception) {
+            null
+        }
     }
-    val bridge = remember(webView) { MapBridge(webView) }
+    LaunchedEffect(webView, generation) { if (webView == null) state = MapLoadState.Error("webview") }
+    // Si map.js nunca avisa (ni "loaded" ni "error"), la pantalla no queda cargando para siempre.
+    LaunchedEffect(state, generation) {
+        if (state == MapLoadState.Loading) {
+            delay(LOAD_WATCHDOG_MS)
+            if (state == MapLoadState.Loading) state = MapLoadState.Error("timeout")
+        }
+    }
+    LaunchedEffect(restartNotice) {
+        if (restartNotice != null) {
+            delay(RESTART_NOTICE_MS)
+            restartNotice = null
+        }
+    }
+    val bridge = remember(webView) { webView?.let { MapBridge(it) } }
     val sources = remember { loadSources(context) }
     // La cámara sobrevive a la recreación de la actividad (al girar no se recrea: configChanges).
     var camera by rememberSaveable { mutableStateOf(DEFAULT_CAMERA) }
@@ -129,14 +165,19 @@ private fun MapScreen() {
     // Calidad y medidor guardados: sobreviven al WebView nuevo y a reiniciar la app.
     var prefs by remember { mutableStateOf(PrefsStore.load(context)) }
     var showSheet by remember { mutableStateOf(false) }
-    val fpsStats = remember(generation) { FpsStats() }
+    // Medidor de fluidez: empieza de cero con cada calidad (o al prender el medidor), así nunca mezcla
+    // calidades. Su resultado se guarda por calidad y se lee en la hoja «Calidad».
+    val fpsMeter = remember { FpsMeter() }
+    var fpsResults by remember { mutableStateOf(FpsResultStore.load(context)) }
     var fpsChip by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(prefs) {
+        if (fpsMeter.onPrefs(prefs.quality, prefs.showFps) || !prefs.showFps) fpsChip = null
+    }
     val follow = remember { CameraFollow(prefs.mapSettings, initialBearing = camera[2]) }
     // Cambio de calidad: se aplica en caliente al mapa y a la inclinación del seguimiento.
     LaunchedEffect(prefs, bridge, state) {
         follow.settings = prefs.mapSettings
-        if (state == MapLoadState.Ready) bridge.applySettings(prefs.mapSettings)
-        if (!prefs.showFps) fpsChip = null
+        if (state == MapLoadState.Ready) bridge?.applySettings(prefs.mapSettings)
     }
     var mode by remember { mutableStateOf(CameraMode.FREE) }
     var speedKmh by remember { mutableStateOf<Int?>(null) }
@@ -154,6 +195,12 @@ private fun MapScreen() {
     LaunchedEffect(hasLocation) {
         follow.mode = if (hasLocation) CameraMode.FOLLOW else CameraMode.FREE
         mode = follow.mode
+    }
+    // Siguiendo al auto la pantalla no se apaga (sólo mientras esta vista está visible).
+    val view = LocalView.current
+    DisposableEffect(view, mode) {
+        view.keepScreenOn = mode == CameraMode.FOLLOW
+        onDispose { view.keepScreenOn = false }
     }
     // Un fijo viejo no debe dejar una velocidad que ya no es cierta: tras 3 s sin fijos se borra.
     var lastFixAt by remember { mutableStateOf(0L) }
@@ -173,7 +220,7 @@ private fun MapScreen() {
                     is GpsEvent.Position -> {
                         speedKmh = ev.fix.speedMps?.let { (it * 3.6).roundToInt() }
                         lastFixAt = SystemClock.elapsedRealtime()
-                        if (mapReady) follow.onFix(ev.fix)?.let { bridge.setCamera(it.lat, it.lon, it.bearing, it.pitch, it.zoom, 1000) }
+                        if (mapReady) follow.onFix(ev.fix)?.let { bridge?.setCamera(it.lat, it.lon, it.bearing, it.pitch, it.zoom, 1000) }
                     }
                 }
             }
@@ -181,8 +228,10 @@ private fun MapScreen() {
     }
 
     LaunchedEffect(bridge) {
-        // La página se carga al suscribirse, así no se pierde el "ready" de map.js.
-        bridge.events.onSubscription { webView.loadUrl(MAP_URL) }.collect { (event, detail) ->
+        if (bridge == null || webView == null) return@LaunchedEffect
+        // La página se carga al suscribirse, así no se pierde el "ready" de map.js. Tras demasiadas
+        // muertes del render (error "render") no se carga: espera a «Reintentar».
+        bridge.events.onSubscription { if (state is MapLoadState.Loading) webView.loadUrl(MAP_URL) }.collect { (event, detail) ->
             when (event) {
                 "ready" -> {
                     val c = camera
@@ -196,10 +245,11 @@ private fun MapScreen() {
                     mode = CameraMode.FREE
                 }
                 "fps" -> detail.toDoubleOrNull()?.let {
-                    fpsStats.add(it)
-                    fpsChip = if (prefs.showFps && fpsStats.count >= 5) {
-                        "${it.roundToInt()} fps · ${fpsStats.verdict}"
-                    } else null
+                    fpsMeter.add(it)?.let { r ->
+                        FpsResultStore.save(context, fpsMeter.quality, r)
+                        fpsResults = fpsResults + (fpsMeter.quality to r)
+                    }
+                    fpsChip = if (prefs.showFps) fpsMeter.chip(it) else null
                 }
                 else -> state = mapLoadStateOf(event, detail)
             }
@@ -210,32 +260,55 @@ private fun MapScreen() {
         val observer = LifecycleEventObserver { _, e ->
             when (e) {
                 Lifecycle.Event.ON_RESUME -> {
-                    webView.onResume()
+                    webView?.onResume()
                     permTick++ // quizá volvió de los ajustes con el permiso cambiado
                 }
-                Lifecycle.Event.ON_PAUSE -> webView.onPause()
+                Lifecycle.Event.ON_PAUSE -> webView?.onPause()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            webView.destroy()
+            webView?.destroy()
         }
     }
 
     Box(Modifier.fillMaxSize().background(NavColors.Background)) {
-        key(webView) { AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize()) }
+        if (webView != null) key(webView) { AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize()) }
 
         when (val s = state) {
             MapLoadState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             MapLoadState.Ready -> Unit
-            is MapLoadState.Error -> OfflineNotice(
+            is MapLoadState.Error -> MapErrorNotice(
+                reason = s.reason,
                 modifier = Modifier.align(Alignment.Center),
                 onRetry = {
+                    val rebuild = webView == null || s.reason == "render"
                     state = MapLoadState.Loading
-                    webView.reload()
+                    if (rebuild) {
+                        // WebView nuevo; tras "render" vuelve a permitir 3 reconstrucciones.
+                        renderDeaths.reset()
+                        generation++
+                    } else {
+                        webView?.reload()
+                    }
                 },
+            )
+        }
+
+        restartNotice?.let { n ->
+            Text(
+                "Mapa reiniciado ($n)",
+                color = NavColors.Text,
+                fontFamily = BarlowCondensed,
+                fontSize = 15.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 44.dp)
+                    .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
 
@@ -271,6 +344,7 @@ private fun MapScreen() {
         if (showSheet) {
             QualitySheet(
                 prefs = prefs,
+                results = fpsResults,
                 onChange = {
                     prefs = it
                     PrefsStore.save(context, it)
@@ -316,7 +390,7 @@ private fun MapScreen() {
                         hasLocation -> {
                             mode = CameraMode.FOLLOW
                             val t = follow.recenter()
-                            if (t != null && mapReady) bridge.setCamera(t.lat, t.lon, t.bearing, t.pitch, t.zoom, 500)
+                            if (t != null && mapReady) bridge?.setCamera(t.lat, t.lon, t.bearing, t.pitch, t.zoom, 500)
                         }
                         locationUi.opensSettings -> openAppSettings(context)
                         else -> permissionLauncher.launch(
@@ -347,8 +421,10 @@ private fun MapScreen() {
     }
 }
 
+/** Error del mapa: el texto depende del motivo ([errorTextOf]) y el motivo crudo va en chico. */
 @Composable
-private fun OfflineNotice(modifier: Modifier, onRetry: () -> Unit) {
+private fun MapErrorNotice(reason: String, modifier: Modifier, onRetry: () -> Unit) {
+    val text = errorTextOf(reason)
     Column(
         modifier = modifier
             .padding(24.dp)
@@ -358,10 +434,18 @@ private fun OfflineNotice(modifier: Modifier, onRetry: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            "Sin conexión: el mapa necesita internet",
+            text.message,
             color = NavColors.Text,
             fontSize = 16.sp,
             textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text.detail,
+            color = NavColors.Secondary,
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
             modifier = Modifier.fillMaxWidth(),
         )
         Button(onClick = onRetry) { Text("Reintentar") }
@@ -408,6 +492,7 @@ private fun openInBrowser(context: Context, url: String) {
     }
 }
 
+/** Lanza si el teléfono no puede crear un WebView (por ejemplo, el WebView del sistema se está actualizando). */
 @SuppressLint("SetJavaScriptEnabled")
 private fun createMapWebView(context: Context, onRenderGone: () -> Unit): WebView {
     val assetLoader = WebViewAssetLoader.Builder()

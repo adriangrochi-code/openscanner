@@ -16,6 +16,31 @@ Branch `scanner/next`. Newest first. Each entry says what was done, what was tes
   BUNDLED_DLLS.txt still says what would be owed if that ever changed. The scanner app stays AGPL-3.0; the LICENSE
   file waits for the owner's direct confirmation.
 
+## 2026-12-01: Ruta 3D (`:nav` 0.1.0), final review fixes
+
+- How to measure: **measure while driving** (or as a passenger), with the map following the car. The meter only
+  counts frames while the map is loaded and moving (following or panned by hand); a still map sends nothing. Each
+  quality is measured separately: changing ALTA/MEDIA/BAJA (or switching the meter off and on) starts from zero. The
+  chip says "NN fps · midiendo…" until 15 seconds of movement, then the verdict of the last 30 s.
+- How to read the results: open "Calidad". Under "Fluidez medida (en movimiento)" there is one line per quality with
+  the last measurement of the whole drive in that quality, e.g. `ALTA: Fluido · p10 34 · p50 52 (n=120)` (verdict,
+  p10 and p50 in fps, n = seconds of movement measured; "sin medir" if none). Saved in SharedPreferences every 5 s,
+  so it survives closing the app; measuring a quality again overwrites its line. Drive ~10 min in ALTA, then ~10 min
+  in MEDIA, and compare the lines.
+- The screen stays on while following the car (FLAG_KEEP_SCREEN_ON via the view, only while the map is visible). If
+  you drag the map (free mode) the normal screen timeout applies again until "Centrar".
+- Errors are no longer always "Sin conexión": style/timeout say "Sin conexión: el mapa necesita internet";
+  WebGL/MapLibre/lost context/WebView say "Este teléfono no pudo iniciar el mapa 3D (motivo)"; the raw reason is shown
+  in small text (send a photo of it if it happens). map.js now fails with "maplibre" or "webgl:<message>" instead of
+  an endless spinner, and Kotlin shows "timeout" if nothing answers in 30 s. A lost WebGL context shows the error and
+  clears it if MapLibre restores the context.
+- WebView render-process deaths: rebuilt automatically up to 3 times per session ("Mapa reiniciado (n)" for 3 s);
+  the 4th shows "El mapa se reinició varias veces (memoria). Probá calidad MEDIA o BAJA." (Reintentar allows 3 more).
+- CI no longer gets the contact email (public repo and artifacts): the CI nav APK has a User-Agent without email.
+  Local builds still take it from `local.properties` (`nav.contactEmail`).
+- Tested: `:nav:testDebugUnitTest` (new: FpsMeter, FpsResult, MapErrorText, RenderDeaths), map.js init paths in
+  node with stubs. Nothing run on a phone.
+
 ## 2026-12-01: Ruta 3D (`:nav` 0.1.0), test build for smoothness
 
 - What the build does: 3D map (terrain + buildings) in a WebView, follow mode with the car in the lower third,
