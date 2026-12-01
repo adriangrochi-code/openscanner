@@ -42,7 +42,7 @@ fun DiagnosticPanel(
         modifier
             .fillMaxWidth()
             .fillMaxHeight(0.62f)
-            .background(Color(0xEE0B0D10))
+            .background(Color(0xEE1E1E22))
             .navigationBarsPadding()
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -57,13 +57,13 @@ fun DiagnosticPanel(
                 row.forEach { t ->
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                         Switch(checked = t.on, onCheckedChange = t.onChange)
-                        Text(t.label, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
+                        Text(t.label, color = NavColors.Text, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
                     }
                 }
             }
         }
         SelectionContainer(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Text(text, color = Color(0xFFE6EDF3), fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
+            Text(text, color = NavColors.TextDim, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
         }
     }
 }

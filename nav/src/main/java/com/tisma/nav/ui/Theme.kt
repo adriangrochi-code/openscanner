@@ -9,18 +9,25 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.tisma.nav.R
 
-/** Colores de las maquetas (copia del tema de :kart). */
+/** Paleta del escáner (copia de Tisma en :app): grises oscuros con acento violeta. */
 object NavColors {
-    val Background = Color(0xFF0B0D10)
-    val Surface = Color(0xFF15191E)
-    val Border = Color(0xFF252B33)
-    val Text = Color(0xFFF2F4F5)
-    val Secondary = Color(0xFF9AA4AE)
-    val Gain = Color(0xFF34D27B)
-    val Loss = Color(0xFFFF6B4A)
-    val Info = Color(0xFF4DA3FF)
-    val Estimated = Color(0xFFF5B83D)
-    val Rec = Color(0xFFFF4D4D)
+    val Bar = Color(0xFF1E1E22)
+    val Bg = Color(0xFF26262B)
+    val Panel = Color(0xFF2C2C31)
+    val Field = Color(0xFF3A3A40)
+    val Divider = Color(0xFF3F3F46)
+    val Purple = Color(0xFF8B2FE0)
+    val PurpleDim = Color(0xFF4E2577)
+    val PurpleText = Color(0xFFB36BFF)
+    val Ok = Color(0xFF5BD47A)
+    val Warn = Color(0xFFF2B84B)
+    val Text = Color(0xFFE8E8EC)
+    val TextDim = Color(0xFF9C9CA6)
+    val TextOff = Color(0xFF66666F)
+
+    // Alias para el código que ya existía.
+    val Surface = Panel
+    val Background = Bg
 }
 
 /** Barlow Condensed (OFL) para las cifras. */
@@ -31,20 +38,20 @@ val BarlowCondensed: FontFamily = FontFamily(
 )
 
 private val NavColorScheme = darkColorScheme(
-    primary = NavColors.Info,
-    onPrimary = NavColors.Background,
-    secondary = NavColors.Gain,
-    onSecondary = NavColors.Background,
-    tertiary = NavColors.Estimated,
-    background = NavColors.Background,
+    primary = NavColors.Purple,
+    onPrimary = Color.White,
+    secondary = NavColors.PurpleText,
+    onSecondary = NavColors.Bg,
+    tertiary = NavColors.Warn,
+    background = NavColors.Bg,
     onBackground = NavColors.Text,
-    surface = NavColors.Surface,
+    surface = NavColors.Panel,
     onSurface = NavColors.Text,
-    surfaceVariant = NavColors.Surface,
-    onSurfaceVariant = NavColors.Secondary,
-    outline = NavColors.Border,
-    error = NavColors.Rec,
-    onError = NavColors.Text,
+    surfaceVariant = NavColors.Field,
+    onSurfaceVariant = NavColors.TextDim,
+    outline = NavColors.Divider,
+    secondaryContainer = NavColors.PurpleDim,
+    onSecondaryContainer = Color.White,
 )
 
 @Composable

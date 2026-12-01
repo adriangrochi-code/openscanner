@@ -95,7 +95,7 @@ fun QualitySheet(
             }
             Text(
                 "Baja o Media si el mapa va a saltos. El cambio se aplica al instante.",
-                color = NavColors.Secondary,
+                color = NavColors.TextDim,
                 fontSize = 13.sp,
             )
             // Resultados guardados: se miden con el mapa en movimiento (siguiendo al auto o
@@ -103,7 +103,7 @@ fun QualitySheet(
             Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Fluidez medida (en movimiento)", color = NavColors.Text, fontFamily = BarlowCondensed, fontSize = 18.sp)
                 Quality.entries.forEach { q ->
-                    Text(FpsResult.format(q, results[q]), color = NavColors.Secondary, fontSize = 14.sp)
+                    Text(FpsResult.format(q, results[q]), color = NavColors.TextDim, fontSize = 14.sp)
                 }
             }
         }

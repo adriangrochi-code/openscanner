@@ -70,6 +70,7 @@ function init(cfg) {
   window.addEventListener('resize', fit);
   if (window.ResizeObserver) new ResizeObserver(fit).observe(document.getElementById('map'));
   map.on('load', function () {
+    applyPalette(map);
     addTerrain(settings.terrain);
     addBridgesAndTunnels();
     setBuildings(settings.buildings3d);
@@ -98,11 +99,11 @@ function addTerrain(t) {
   map.addSource('nav-sombreado', Object.assign({}, dem));
   map.addLayer({
     id: 'nav-sombreado', type: 'hillshade', source: 'nav-sombreado',
-    paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#5a5040' },
+    paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': '#0e0e10' },
   }, hillshadeBefore());
   map.setTerrain({ source: 'nav-relieve', exaggeration: t.exaggeration });
   map.setSky({
-    'sky-color': '#5d8fc9', 'horizon-color': '#cfe0f2', 'fog-color': '#e6eef6',
+    'sky-color': '#1E1E22', 'horizon-color': '#3A3A40', 'fog-color': '#26262B',
     'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.5, 'fog-ground-blend': 0.6, 'atmosphere-blend': 0.6,
   });
 }
@@ -127,7 +128,7 @@ function addBridgesAndTunnels() {
     map.addLayer(Object.assign({}, roadLayer(src, g, 'bridge', level), {
       id: 'nav-puentes-sombra-' + g.name,
       paint: {
-        'line-color': 'rgba(0,0,0,0.35)', 'line-blur': 3, 'line-translate': [3, 4],
+        'line-color': 'rgba(0,0,0,0.45)', 'line-blur': 3, 'line-translate': [3, 4],
         'line-width': ['interpolate', ['exponential', 1.2], ['zoom'], 12, ['+', 2, level], 20, ['+', 24, ['*', 4, level]]],
       },
     }), beforeBridges);
@@ -136,7 +137,7 @@ function addBridgesAndTunnels() {
     map.addLayer(Object.assign({}, roadLayer(src, g, 'bridge', level), {
       id: 'nav-puentes-borde-' + g.name,
       paint: {
-        'line-color': '#ffffff', 'line-opacity': 0.9,
+        'line-color': '#9C9CA6', 'line-opacity': 0.9,
         'line-width': ['interpolate', ['exponential', 1.2], ['zoom'], 12, 2, 20, 26],
       },
     }), beforeBridges);
@@ -154,7 +155,7 @@ function addBridgesAndTunnels() {
     map.addLayer(Object.assign({}, roadLayer(src, g, 'tunnel', level), {
       id: 'nav-tuneles-' + g.name,
       paint: {
-        'line-color': '#5c6670', 'line-opacity': 0.5, 'line-dasharray': [2, 2],
+        'line-color': '#66666F', 'line-opacity': 0.5, 'line-dasharray': [2, 2],
         'line-width': ['interpolate', ['exponential', 1.2], ['zoom'], 12, 1, 20, 8],
       },
     }), afterTunnels);
@@ -270,7 +271,7 @@ function setFps(on) {
 // ---- DIAGNÓSTICO (temporal, quitar junto con DiagnosticPanel.kt) ----------------------------
 var diag = { frames: 0, tiles: {}, errors: {}, lastErrors: [], skyOn: true, terrainOn: true };
 var SKY = {
-  'sky-color': '#5d8fc9', 'horizon-color': '#cfe0f2', 'fog-color': '#e6eef6',
+  'sky-color': '#1E1E22', 'horizon-color': '#3A3A40', 'fog-color': '#26262B',
   'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.5, 'fog-ground-blend': 0.6, 'atmosphere-blend': 0.6,
 };
 

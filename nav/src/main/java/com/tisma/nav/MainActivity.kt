@@ -347,7 +347,7 @@ private fun MapScreen() {
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(top = 44.dp)
-                    .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
+                    .background(Color(0xAA1E1E22), RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
@@ -362,7 +362,7 @@ private fun MapScreen() {
                     .align(Alignment.TopStart)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(start = 12.dp, top = 8.dp)
-                    .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
+                    .background(Color(0xAA1E1E22), RoundedCornerShape(12.dp))
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             )
         }
@@ -380,7 +380,7 @@ private fun MapScreen() {
                 fontFamily = BarlowCondensed,
                 fontSize = 14.sp,
                 modifier = Modifier
-                    .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
+                    .background(Color(0xAA1E1E22), RoundedCornerShape(12.dp))
                     .clickable { showDiag = !showDiag }
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             )
@@ -390,7 +390,7 @@ private fun MapScreen() {
                 fontFamily = BarlowCondensed,
                 fontSize = 14.sp,
                 modifier = Modifier
-                    .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
+                    .background(Color(0xAA1E1E22), RoundedCornerShape(12.dp))
                     .clickable { showSheet = true }
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             )
@@ -437,18 +437,18 @@ private fun MapScreen() {
                     .align(Alignment.BottomStart)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(start = 16.dp, bottom = 28.dp)
-                    .background(Color(0xAA0B0D10), RoundedCornerShape(12.dp))
+                    .background(Color(0xAA1E1E22), RoundedCornerShape(12.dp))
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
                 Text(speedKmh?.toString() ?: "—", color = NavColors.Text, fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = 56.sp)
-                Text("km/h", color = NavColors.Secondary, fontFamily = BarlowCondensed, fontSize = 16.sp)
+                Text("km/h", color = NavColors.TextDim, fontFamily = BarlowCondensed, fontSize = 16.sp)
             }
         }
 
         if (gpsOff && hasLocation) {
             Text(
                 "GPS apagado",
-                color = NavColors.Background,
+                color = NavColors.Bg,
                 fontFamily = BarlowCondensed,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp,
@@ -456,7 +456,7 @@ private fun MapScreen() {
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(top = 8.dp)
-                    .background(NavColors.Estimated, RoundedCornerShape(16.dp))
+                    .background(NavColors.Warn, RoundedCornerShape(16.dp))
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
@@ -492,7 +492,7 @@ private fun MapScreen() {
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(bottom = 4.dp)
-                .background(Color(0xAA0B0D10), RoundedCornerShape(6.dp))
+                .background(Color(0xAA1E1E22), RoundedCornerShape(6.dp))
                 .clickable { openInBrowser(context, ATTRIBUTION_URL) }
                 .padding(horizontal = 8.dp, vertical = 3.dp),
         )
@@ -520,7 +520,7 @@ private fun MapErrorNotice(reason: String, modifier: Modifier, onRetry: () -> Un
         )
         Text(
             text.detail,
-            color = NavColors.Secondary,
+            color = NavColors.TextDim,
             fontSize = 11.sp,
             textAlign = TextAlign.Center,
             maxLines = 3,
@@ -582,7 +582,7 @@ private fun createMapWebView(context: Context, consoleLog: ConsoleLog, onRenderG
         settings.allowContentAccess = false
         // Todas las peticiones del mapa (estilo, teselas, relieve) salen con este User-Agent.
         settings.userAgentString = UserAgent.of(BuildConfig.CONTACT_EMAIL)
-        setBackgroundColor(android.graphics.Color.parseColor("#0B0D10"))
+        setBackgroundColor(android.graphics.Color.parseColor("#26262B"))
         webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(m: ConsoleMessage): Boolean {
                 consoleLog.add(ConsoleLine(m.messageLevel().name, m.message(), m.lineNumber()))
